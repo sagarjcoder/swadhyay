@@ -3,10 +3,15 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Swadhyay · Self Tutor",
-  description: "Practice explaining physics in your own words, in English or Hindi.",
+  description:
+    "Practice explaining any topic in your own words, in English or Hindi.",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
     <html lang="en">
       <body>{children}</body>

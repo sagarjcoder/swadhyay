@@ -1,10 +1,29 @@
+import asyncio
+import os
+from contextlib import asynccontextmanager
 from typing import Literal
 
 import psycopg
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-app = FastAPI(title="Swadhyay", version="0.1.0")
+from . import assessment, routes, store
+
+
+@asynccontextmanager
+async def startup(app):
+    with store.db() as c:
+        c.execute(store.SCHEMA)
+    task = asyncio.create_task(assessment.worker())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+app = FastAPI(title="Swadhyay", version="0.2.0", lifespan=startup)
 
 
 @app.get("/v1/health")
@@ -40,3 +59,26 @@ FOLLOW_UPS = {
 @app.post("/v1/lessons/forces/prediction")
 def follow_up(prediction: Prediction):
     return {"question": FOLLOW_UPS[prediction.language][prediction.answer]}
+
+
+app.include_router(routes.router)
+
+
+@app.middleware("http")
+async def private_data(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if origin and origin not in os.getenv(
+        "ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+    ).split(","):
+        return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
+    if int(request.headers.get("content-length", "0")) > 16000:
+        return JSONResponse({"detail": "Request too large"}, status_code=413)
+    if (
+        request.method not in {"GET", "HEAD"}
+        and request.url.path != "/v1/lessons/forces/prediction"
+    ):
+        if request.headers.get("x-swadhyay") != "1":
+            return JSONResponse({"detail": "Missing client header"}, status_code=403)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response

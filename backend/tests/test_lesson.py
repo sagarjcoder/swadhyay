@@ -1,8 +1,7 @@
 from unittest import TestCase
 
-from fastapi.testclient import TestClient
-
 from app.main import app
+from fastapi.testclient import TestClient
 
 
 class LessonTest(TestCase):
@@ -21,5 +20,7 @@ class LessonTest(TestCase):
             self.assertEqual(len(questions), 3)
 
     def test_unknown_prediction(self):
-        response = self.client.post(self.path, json={"language": "en", "answer": "other"})
+        response = self.client.post(
+            self.path, json={"language": "en", "answer": "other"}
+        )
         self.assertEqual(response.status_code, 422)

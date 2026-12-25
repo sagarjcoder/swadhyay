@@ -17,3 +17,6 @@ __pycache__/
 *prd.*
 *.excalidraw*
 *Agent-Harness*
+
+# Local project plans and diagrams
+/docs/

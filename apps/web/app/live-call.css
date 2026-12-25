@@ -1,0 +1,406 @@
+.callLaunch,
+.callLink,
+.callStart,
+.callBar,
+.callBrand,
+.callTime,
+.callControls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.callLink {
+  background: #e1efe5;
+  border: 1px solid #c9dfce;
+  padding: 0 16px;
+  border-radius: 24px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #174e3b;
+}
+.callLink:hover {
+  background: #d1e6d9;
+}
+.callLink svg {
+  flex: none;
+}
+.call {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  background: radial-gradient(
+    ellipse at 50% 41%,
+    #225449 0,
+    #123a31 40%,
+    #092a24 90%
+  );
+  color: #fcfaf1;
+  overscroll-behavior: contain;
+  text-align: center;
+  border: 0;
+  padding: 0;
+  overflow-y: auto;
+  color-scheme: dark;
+}
+.call::backdrop {
+  background: #092a24;
+}
+.callInner {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  width: min(100%, 930px);
+  margin: auto;
+  padding: max(20px, env(safe-area-inset-top)) clamp(16px, 4vw, 48px)
+    max(28px, env(safe-area-inset-bottom));
+}
+.callBar {
+  justify-content: space-between;
+  min-height: 44px;
+  flex: none;
+}
+.callBar button {
+  display: grid;
+  place-items: center;
+}
+.callBrand {
+  font:
+    500 1.42rem Georgia,
+    serif;
+  letter-spacing: -0.03em;
+}
+.callBrand svg {
+  color: #bde8ad;
+}
+.callTime {
+  border: 1px solid #ffffff30;
+  border-radius: 25px;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.87rem;
+  padding: 6px 14px;
+}
+.callTime i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f1c08b;
+}
+.callTime .ready {
+  background: #b9ef9c;
+}
+.callStage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 22px 0 30px;
+  overflow-wrap: anywhere;
+}
+.callStage h1 {
+  font:
+    500 clamp(1.65rem, 4.5vw, 2.55rem)/1.18 Georgia,
+    serif;
+  letter-spacing: -0.03em;
+  max-width: 100%;
+  margin: 8px auto 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.callRole {
+  font-size: 0.78rem;
+  color: #c4dfcd;
+  letter-spacing: 0.075em;
+  font-weight: 500;
+}
+.callOrb {
+  position: relative;
+  width: clamp(114px, min(48vw, 26dvh), 265px);
+  aspect-ratio: 1;
+  flex: none;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  margin: clamp(28px, 5dvh, 60px) 0;
+  border-radius: 50%;
+}
+.call .callOrb:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.callBloom {
+  position: absolute;
+  inset: 0;
+  border-radius: 48% 52% 60% 40% / 46% 59% 41% 54%;
+  background: linear-gradient(40deg, #438877, #a3d9b4 58%, #ffe1ae);
+  animation: drift 13s linear infinite;
+  transform-origin: 50% 50%;
+  scale: calc(1 + var(--level, 0) * 0.13);
+  transition: scale 0.14s;
+}
+.callBloom:first-child {
+  opacity: 0.38;
+  inset: -5%;
+  animation-duration: 18s;
+  box-shadow: 0 0 75px #c9ffc354;
+}
+.callBloom:nth-child(2) {
+  opacity: 0.68;
+  animation-direction: reverse;
+  border: 1px solid #f2ffcd;
+  animation-duration: 11s;
+}
+.callBloom:nth-child(3) {
+  inset: 6%;
+  background: radial-gradient(
+    circle at 28% 20%,
+    #ffedc5,
+    #b7e7b8 46%,
+    #6ac5ad 79%,
+    #b8ead0
+  );
+  animation-duration: 16s;
+  box-shadow: inset 8px 10px 24px #fff7c945;
+}
+.callOrb[data-phase="thinking"] .callBloom {
+  animation-duration: 4s;
+}
+.callOrb[data-phase="paused"] .callBloom {
+  animation-play-state: paused;
+  filter: saturate(0.45);
+}
+.soundLines {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  z-index: 1;
+  transform: scale(calc(0.8 + var(--level, 0) * 0.55));
+  transition: transform 0.1s;
+}
+.soundLines i {
+  display: block;
+  width: 5px;
+  border-radius: 8px;
+  background: #164d40;
+}
+.callOrb[data-phase="speaking"] .soundLines i {
+  animation: say 0.65s ease-in-out infinite alternate;
+}
+@keyframes drift {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes say {
+  from {
+    transform: scaleY(0.32);
+  }
+  to {
+    transform: scaleY(1.27);
+  }
+}
+.callStage h2 {
+  font-weight: 600;
+  font-family: inherit;
+  font-size: 1.16rem;
+  letter-spacing: 0;
+  line-height: 1.45;
+}
+.callIntro,
+.callCaption {
+  max-width: min(100%, 570px);
+}
+.callIntro p,
+.callCaption p,
+.callTip,
+.callStage > p {
+  font-size: clamp(1rem, 2.4vw, 1.22rem);
+  line-height: 1.5;
+  margin: 9px 0;
+}
+.callIntro small,
+.callYou,
+.callTip {
+  color: #c2dace;
+}
+.callIntro small {
+  display: block;
+  margin: 16px auto 0;
+  max-width: 440px;
+}
+.callCaption {
+  max-height: 25dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+  min-height: 4.4em;
+}
+.callCaption .callYou {
+  font-size: 0.9rem;
+  margin-bottom: 4px;
+}
+.callStart {
+  margin: 0 auto;
+  border-radius: 40px;
+  min-height: 60px;
+  padding: 12px 38px;
+  background: #c9ecb4;
+  color: #113e30;
+  font-weight: 650;
+}
+.callControls {
+  gap: clamp(9px, 4vw, 38px);
+  position: sticky;
+  bottom: 0;
+  background: linear-gradient(transparent, #0b2d26 28%);
+  padding: 14px 0 6px;
+  z-index: 2;
+}
+.callControls button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.82rem;
+  min-width: 60px;
+}
+.callControls span {
+  width: clamp(52px, 14vw, 64px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  background: #ffffff17;
+  border: 1px solid #ffffff24;
+  border-radius: 50%;
+}
+.callControls button:hover span {
+  border-color: white;
+}
+.callControls button[aria-pressed="true"] span {
+  color: #103a30;
+  background: #fbfaf2;
+}
+.callControls .hangUp span {
+  background: #ce433e;
+}
+.callDraft {
+  display: flex;
+  align-items: flex-end;
+  max-width: 500px;
+  width: 100%;
+  background: #ffffff15;
+  border-radius: 16px;
+  padding: 12px;
+  font-size: 0.83rem;
+  text-align: left;
+}
+.callDraft label {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  color: inherit;
+}
+.callDraft textarea {
+  padding: 5px;
+  background: none;
+  border: none;
+  font-size: 1rem;
+  display: block;
+  width: 100%;
+  color: white;
+}
+.callDraft button {
+  display: grid;
+  place-items: center;
+}
+@media (max-width: 760px) {
+  .topicBox .callLaunch {
+    width: 100%;
+  }
+  .callLaunch button {
+    flex: 1;
+    min-height: 48px;
+    padding-inline: 6px;
+    width: auto;
+  }
+  .room .callLink {
+    padding: 0;
+    gap: 5px;
+    font-size: 0.76rem;
+    min-width: 44px;
+  }
+}
+@media (max-width: 500px) {
+  .room .callLink {
+    border-radius: 50%;
+  }
+  .room .callLink span {
+    display: none;
+  }
+  .callControls {
+    gap: 8px;
+  }
+  .callInner {
+    padding-top: max(12px, env(safe-area-inset-top));
+  }
+}
+@media (max-height: 560px) {
+  .callStage {
+    padding: 8px 0;
+  }
+  .callOrb {
+    width: 88px;
+    margin: 12px auto;
+  }
+  .callStage h1 {
+    font-size: 1.3rem;
+  }
+  .callRole {
+    display: none;
+  }
+  .callInner {
+    padding-block: 6px;
+  }
+  .callControls button {
+    gap: 4px;
+  }
+  .callControls span {
+    width: 46px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .call .callBloom,
+  .call .soundLines i {
+    animation: none;
+    scale: 1;
+  }
+  .call .soundLines {
+    transform: none;
+  }
+}
+.call .callRole {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+.call .callLanguage {
+  appearance: auto;
+  width: auto;
+  min-height: 44px;
+  padding: 6px 12px;
+  margin: 0;
+  font-size: 0.95rem;
+  color: #f5fff5;
+  border: 1px solid #d8f7db66;
+  background: #224f43;
+  border-radius: 22px;
+  font-weight: 500;
+}
