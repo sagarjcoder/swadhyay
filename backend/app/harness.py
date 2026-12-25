@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .languages import Language, LESSON_TEXT
 from . import coaching, controls, curriculum, providers
 from .lessons import CASES, CORRECT, choices, tr
 
@@ -38,7 +39,7 @@ class Event(BaseModel):
     ]
     text: str = Field(default="", max_length=1200)
     choice: int | None = Field(default=None, ge=0, le=2)
-    language: Literal["en", "hi", "mix"] | None = None
+    language: Language | None = None
     approach: Literal["auto", "example", "numbers", "contrast", "formula"] | None = None
     mode: Literal["guide", "student"] | None = None
     level: Literal["starter", "regular", "advanced"] | None = None
@@ -77,6 +78,7 @@ def fresh(plan, profile, mode="guide", *, introduction=True):
         case=initial_case(profile),
         placement=[],
         placing=True,
+        diagnostic=guided,
         phase="welcome" if guided else "open",
         teach_after_checks=guided,
         support="",
@@ -99,6 +101,7 @@ def fresh(plan, profile, mode="guide", *, introduction=True):
                 lapse=0,
                 wins=0,
                 needs_help=False,
+                misses=0,
             )
             for k in plan["skills"]
         },
@@ -117,6 +120,8 @@ def transfer_task(s):
 
 def opening(s):
     lang = s["language"]
+    if lang in LESSON_TEXT:
+        return LESSON_TEXT[lang]["Let's start with what you know."]
     if s["kind"] == "skills":
         return tr(
             lang,
@@ -137,6 +142,8 @@ def opening(s):
 
 def starting_question(s):
     lang = s["language"]
+    if lang in LESSON_TEXT:
+        return LESSON_TEXT[lang]["What do you already know about this topic?"]
     if s["kind"] == "skills":
         return tr(
             lang,
@@ -166,7 +173,7 @@ def placement_summary(s):
     n = len(strong)
     total = len(s["placement"])
     skill = title(s["skill"])
-    joiner = {"hi": " और ", "en": " and ", "mix": " aur "}[lang]
+    joiner = {"hi": " और ", "en": " and ", "mix": " aur "}.get(lang, ", ")
     known = joiner.join(strong[:2])
     if not n:
         summary = tr(
@@ -229,6 +236,24 @@ def base_question(s):
     return q
 
 
+def public_stats(stats):
+    # Keep task comparison text and internal intervention markers out of the library.
+    result = {}
+    for key, record in stats.items():
+        row = {
+            k: v
+            for k, v in record.items()
+            if k not in ("recent_tasks", "needs_example", "example_shown")
+        }
+        for field in ("proof", "last"):
+            if row.get(field):
+                row[field] = {
+                    k: v for k, v in row[field].items() if k not in ("task", "question")
+                }
+        result[key] = row
+    return result
+
+
 def view(s, style=None):
     item = s["cards"][s["skill"]]
     lang = s["language"]
@@ -244,6 +269,7 @@ def view(s, style=None):
             "paused",
             "starting_point",
             "teach_after_checks",
+            "diagnostic",
             "suggestions",
             "style_change",
             "preferences_change",
@@ -253,7 +279,9 @@ def view(s, style=None):
     result.update(
         opening=opening(s) if s["phase"] == "welcome" and not s.get("agent") else None,
         question=s["question"] or base_question(s),
-        turns=s["turns"][-16:],
+        turns=[{k: v for k, v in t.items() if k != "task"} for t in s["turns"][-16:]],
+        stats=public_stats(s["stats"]),
+        pending_count=sum(t.get("assessment") == "pending" for t in s["turns"]),
         scenario=CASES[s["case"]] if s["kind"] == "physics" else "topic",
         titles={key: tr(lang, card["title"]) for key, card in s["cards"].items()},
         prompt=tr(
@@ -285,12 +313,12 @@ def strategy(s):
     record = s["stats"][s["skill"]]
     if s.get("approach", "auto") != "auto":
         return s["approach"]
+    if record.get("needs_example") or s["misses"] >= 2:
+        return "contrast"
+    if record["preferred"]:
+        return record["preferred"]
     if "exam" in s["goal"].lower():
         return "formula"
-    if record["preferred"] and s["misses"] < 2:
-        return record["preferred"]
-    if s["misses"] >= 2:
-        return "contrast"
     if s["level"] == "advanced" or s["goal"] == "application":
         return "numbers"
     return "example"
@@ -303,6 +331,9 @@ def select(s, skill, reason, other=False):
     case = initial_case(s)
     if other or record["previous"] is not None:
         case = ((old if old is not None else case) + 1) % len(CASES)
+    if reason == "simulation":
+        # Rehearse a familiar case without previewing the next scheduled task.
+        case = record["previous"] if record["previous"] is not None else initial_case(s)
     if reason == "practice":
         # Deferred and ungraded attempts have no stats.previous, but the learner
         # has still heard the question. Prefer a scenario they haven't just seen.
@@ -319,7 +350,12 @@ def select(s, skill, reason, other=False):
         # Check recall on a different task, reserving advanced transfer for teach-back.
         prior = record.get("proof") or {}
         avoid = {record["previous"], prior.get("case")}
-        options = [i for i in [2, 1, 0, 3] if i not in avoid]
+        # In the skills lesson, revisit assisted answers with a concrete
+        # application (e.g. database access) before a troubleshooting question.
+        order = [2, 1, 0, 3]
+        if s["kind"] == "skills" and record["needs_help"]:
+            order = [1, 2, 0, 3]
+        options = [i for i in order if i not in avoid]
         case = next((i for i in options if i not in record["used"]), options[0])
         if (
             (record["level"] or 0) >= 4
@@ -399,6 +435,30 @@ def metrics(stats, now=None):
     return totals
 
 
+def append_turn(s, turn):
+    # A pending turn doubles as the durable job. Only evict completed history.
+    rows = s["turns"] + [turn]
+    s["turns"] = [r for r in rows[:-60] if r.get("assessment") == "pending"] + rows[
+        -60:
+    ]
+
+
+def previous_task(s, evidence):
+    if not evidence:
+        return None
+    if evidence.get("task"):
+        return evidence["task"]
+    # Courses saved before task keys were added can recover them from the transcript.
+    return next(
+        (
+            curriculum.task_key(t["question"])
+            for t in reversed(s["turns"])
+            if t["id"] == evidence.get("id")
+        ),
+        None,
+    )
+
+
 def record(s, turn, now):
     if s["simulated"] or turn["result"] not in ("correct", "wrong", "partial"):
         return
@@ -410,21 +470,46 @@ def record(s, turn, now):
     different = not proof or s["case"] != proof.get(
         "case", r["used"][-1] if r["used"] else None
     )
-    independent = (
-        correct and not turn["help"] and different and s["case"] != r["previous"]
+    task = turn["task"] = curriculum.task_key(turn["question"])
+    baseline = previous_task(s, proof)
+    repeated = task in (baseline, previous_task(s, r.get("last"))) or task in r.get(
+        "recent_tasks", []
     )
-    r["last"] = {k: turn[k] for k in ("at", "result", "help", "id", "case")}
+    # An unknown legacy baseline can be replaced, but cannot justify promotion.
+    independent = bool(
+        task
+        and correct
+        and not turn["help"]
+        and different
+        and s["case"] != r["previous"]
+        and not repeated
+        and turn.get("fresh_task", True)
+    )
+    r["recent_tasks"] = (r.get("recent_tasks", []) + [task])[-8:]
+    turn["independent"] = independent
+    r["last"] = {k: turn[k] for k in ("at", "result", "help", "id", "case", "task")}
+    r["last"]["independent"] = independent
+    r["misses"] = 0 if correct else r.get("misses", 0) + 1
+    if correct:
+        r.pop("needs_example", None)
+    elif r["misses"] >= 2:
+        r["needs_example"] = turn["id"]
+    # Only authored local turns have a known tactic without a model declaration.
+    verified = turn.get("strategy_verified", turn.get("dialogue") != "105b")
     if delayed:
         counts = r.setdefault("reviews", dict(due=0, attempts=0, correct=0, retained=0))
         counts["due"] += 1
         counts["attempts"] += 1
         counts["correct"] += int(correct)
-        counts["retained"] += int(independent and now <= due + timedelta(days=1))
+        counts["retained"] += int(
+            independent and bool(baseline) and now <= due + timedelta(days=1)
+        )
         turn["review_due"] = r["due"]
     if independent:
         if (
             delayed
             and proof
+            and baseline
             and now >= datetime.fromisoformat(proof["at"]) + timedelta(days=1)
         ):
             if (
@@ -435,20 +520,27 @@ def record(s, turn, now):
                 r["level"] = 5
             r["level"] = max(r["level"] or 0, 4)
             r["stage"] = min(2, r["stage"] + 1)
-            if proof.get("strategy") == turn["strategy"] and not r.get("dismissed"):
+            if (
+                verified
+                and proof.get("strategy_verified")
+                and proof["strategy"] == turn["strategy"]
+                and not r.get("dismissed")
+            ):
                 r["preferred"] = turn["strategy"]
                 r["wins"] += 1
         if s["case"] not in r["used"]:
             r["used"].append(s["case"])
         # Extra practice before a due date must not erase the original recall baseline.
         if delayed or not proof:
-            r["proof"] = {k: turn[k] for k in ("strategy", "at", "id", "case")}
+            r["proof"] = {k: turn[k] for k in ("strategy", "at", "id", "case", "task")}
+            r["proof"]["strategy_verified"] = verified
+            r["proof"]["question"] = turn["question"]
         r["level"] = max(r["level"] or 0, 3)
         r["needs_help"] = False
         if delayed:
             r["lapse"] = 0
     else:
-        r["needs_help"] = bool(not correct or turn["help"])
+        r["needs_help"] = True
         r["level"] = max(r["level"] or 0, 2 if correct else 1)
         if delayed:
             r["stage"] = 0
@@ -518,10 +610,26 @@ def defer_check(s, turn=None):
             turn["note"] += " " + counts
 
 
+async def switch_material(s, language):
+    """Keep course IDs and assessment evidence stable across language changes."""
+    if s["kind"] == "skills":
+        s["cards"] = curriculum.llm_skills()
+    elif s["kind"] == "generated":
+        if language not in s["translations"]:
+            translated = await curriculum.translate(s["cards"], language)
+            if not await providers.suitable_for_learner(s["band"], translated):
+                raise ValueError("Translation could not be checked")
+            s["translations"][language] = translated
+        s["cards"] = s["translations"][language]
+    s["translations"][language] = s["cards"]
+
+
 async def step(s, e, now=None, *, style=None, profile=None):
     from . import tutor
 
     now = now or datetime.now(timezone.utc)
+    if s["phase"] == "welcome" and s["placing"]:
+        s.setdefault("diagnostic", True)
     if e.action == "clear_preferences":
         s.update(style_change={}, preferences_change=[])
         s.pop("notice", None)
@@ -530,37 +638,57 @@ async def step(s, e, now=None, *, style=None, profile=None):
         return await tutor.respond(s, e, now, profile or {"reply_style": style or {}})
     # UI actions are explicit. Let the model adapt the lesson rather than
     # switching a live conversation back to a scripted card.
-    if providers.client and e.action == "settings" and s.get("agent"):
+    if (
+        providers.client
+        and e.action == "settings"
+        and (s.get("agent") or e.language in LESSON_TEXT)
+    ):
+        if e.language:
+            await switch_material(s, e.language)
         for key in ("language", "mode", "level", "approach", "goal"):
             if value := getattr(e, key):
                 s[key] = value
         s["title"] = curriculum.localized_title(s["kind"], s["language"], s["title"])
         s["translations"].setdefault(s["language"], s["cards"])
+        if e.mode == "student":
+            s.update(placing=False, diagnostic=False, phase="dialogue")
         s["strategy"] = strategy(s)
         s.pop("undo", None)
         s.pop("suggestions", None)
         decision = await tutor.decide(
             tutor.context(s, profile or {}, e.action, "", e.channel, s["language"])
         )
-        s.update(question=decision.reply, purpose=decision.purpose)
-        if decision.options:
-            s["suggestions"] = decision.options
+        s.pop("quick", None)
+        tutor.present(s, decision, e.action, keep_help=True)
         return s
+    original = s
     s = await local_step(s, e, now, style=style)
+    if e.action == "reset" and original.get("material"):
+        for key in ("material", "skill_sources", "topic"):
+            s[key] = original[key]
+        s["citations"] = [s["skill_sources"][s["skill"]]]
     if (
         providers.client
         and e.action in ("reset", "focus", "review", "resume")
         and not s["ended"]
     ):
         if e.action == "reset":
-            await tutor.begin(s, profile or {}, s["title"])
+            await tutor.begin(s, profile or {}, s.get("topic", s["title"]))
+        elif (
+            e.action == "review"
+            and s["kind"] in ("physics", "skills")
+            and providers.matches_language(
+                base_question(s), curriculum.LANG[s["language"]]
+            )
+        ):
+            tutor.show_card(s, base_question(s))
+        elif e.action == "resume" and s["reason"] == "due" and tutor.authored_review(s):
+            return s
         elif e.action != "resume" or s["reason"] == "due" or s.get("agent"):
             d = await tutor.decide(
                 tutor.context(s, profile or {}, e.action, "", e.channel, s["language"])
             )
-            s.update(agent=True, question=d.reply, purpose=d.purpose)
-            if d.options:
-                s["suggestions"] = d.options
+            tutor.present(s, d, e.action, keep_help=True)
     return s
 
 
@@ -714,16 +842,8 @@ async def local_step(s, e, now=None, *, style=None):
         return s
     if action == "settings":
         s.pop("suggestions", None)
-        if e.language and s["kind"] == "skills":
-            s["cards"] = curriculum.llm_skills()
-            s["translations"][e.language] = s["cards"]
-        elif e.language and s["kind"] != "physics":
-            if e.language not in s["translations"]:
-                translated = await curriculum.translate(s["cards"], e.language)
-                if not await providers.suitable_for_learner(s["band"], translated):
-                    raise ValueError("Translation could not be checked")
-                s["translations"][e.language] = translated
-            s["cards"] = s["translations"][e.language]
+        if e.language:
+            await switch_material(s, e.language)
         for k in ("language", "mode", "goal", "level", "approach"):
             if getattr(e, k):
                 s[k] = getattr(e, k)
@@ -756,7 +876,7 @@ async def local_step(s, e, now=None, *, style=None):
         return s
     if action == "forget":
         s["stats"][s["skill"]].update(preferred=None, dismissed=True, wins=0)
-        s.update(strategy=strategy(s), undo=None)
+        s.update(strategy=strategy(s), strategy_verified=False, undo=None)
         return s
     if e.skill and e.skill not in s["stats"]:
         raise ValueError("Unknown skill")
@@ -953,7 +1073,7 @@ async def local_step(s, e, now=None, *, style=None):
         turn.update(
             result="background", note=coaching.explain_loading(lang), help="hint"
         )
-        s["turns"] = (s["turns"] + [turn])[-60:]
+        append_turn(s, turn)
         return s
     if result == "background":
         s["starting_point"] = text
@@ -979,13 +1099,13 @@ async def local_step(s, e, now=None, *, style=None):
         else:
             await personalize(s, turn)
             turn["note"] += " " + briefing(s)
-        s["turns"] = (s["turns"] + [turn])[-60:]
+        append_turn(s, turn)
         return s
     if result == "question":
         if s["phase"] == "welcome":
             s["starting_point"] = text
         await coaching.guide(s, turn, intent or "clarify")
-        s["turns"] = (s["turns"] + [turn])[-60:]
+        append_turn(s, turn)
         return s
     if (
         action == "reveal" or (s["misses"] >= 2 and result in ("wrong", "partial"))
@@ -996,7 +1116,7 @@ async def local_step(s, e, now=None, *, style=None):
         s.pop("invite", None)
     if s["placing"] and result == "reveal":
         turn["note"] = t(card["answer"])
-        s["turns"] = (s["turns"] + [turn])[-60:]
+        append_turn(s, turn)
         s.update(
             case=(s["case"] + 1) % len(CASES),
             phase="open",
@@ -1042,7 +1162,7 @@ async def local_step(s, e, now=None, *, style=None):
                 s["support"] = "reveal"
         if not feedback:
             await personalize(s, turn)
-        s["turns"] = (s["turns"] + [turn])[-60:]
+        append_turn(s, turn)
         return s
     # Recover old sessions that already asked the same concept over and over.
     if (
@@ -1060,7 +1180,7 @@ async def local_step(s, e, now=None, *, style=None):
         ):
             turn["note"] += " " + coaching.explain_loading(lang)
         advance_practice(s, turn, now)
-        s["turns"] = (s["turns"] + [turn])[-60:]
+        append_turn(s, turn)
         return s
     if result == "prediction":
         s.update(phase="explain", reason="explain")
@@ -1085,7 +1205,7 @@ async def local_step(s, e, now=None, *, style=None):
         ):
             turn["note"] = feedback or t(card["answer"])
             advance_practice(s, turn, now)
-            s["turns"] = (s["turns"] + [turn])[-60:]
+            append_turn(s, turn)
             return s
         s["support"] = "retry"
         if s["misses"] == 2:
@@ -1127,13 +1247,13 @@ async def local_step(s, e, now=None, *, style=None):
                 s["simulated"] = True
             else:
                 advance_practice(s, turn, now)
-        s["turns"] = (s["turns"] + [turn])[-60:]
+        append_turn(s, turn)
         return s
     if result == "hint":
         turn["note"] = t(card["hint"])
         if transfer:
             s["reason"] = "due"
-        s["turns"] = (s["turns"] + [turn])[-60:]
+        append_turn(s, turn)
         return s
     if (
         result in ("partial", "wrong")
@@ -1145,7 +1265,7 @@ async def local_step(s, e, now=None, *, style=None):
         if action == "reveal":
             turn["help"] = "reveal"
         advance_practice(s, turn, now)
-        s["turns"] = (s["turns"] + [turn])[-60:]
+        append_turn(s, turn)
         return s
     s["question"] = ""
     note = ""
@@ -1180,7 +1300,7 @@ async def local_step(s, e, now=None, *, style=None):
         and s["misses"] < 2
     ):
         await personalize(s, turn)
-    s["turns"] = (s["turns"] + [turn])[-60:]
+    append_turn(s, turn)
     return s
 
 
@@ -1205,7 +1325,7 @@ async def personalize(s, turn):
             age_band=s["band"],
             interests=s.get("interests", ""),
             background=s["background"],
-            language={"en": "English", "hi": "Hindi", "mix": "Hinglish"}[s["language"]],
+            language=curriculum.LANG[s["language"]],
             role=s["mode"],
             level=s["level"],
             strategy=s["strategy"],

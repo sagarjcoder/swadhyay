@@ -13,21 +13,50 @@ async function forward(req: NextRequest) {
     return new Response(null, { status: 404 });
   if (method !== "GET" && req.headers.get("x-swadhyay") !== "1")
     return new Response(null, { status: 403 });
-  const body = method === "GET" ? undefined : await req.text();
-  if (body && body.length > 8000) return new Response(null, { status: 413 });
+  // Only this authenticated route accepts bytes. All other requests stay JSON.
+  const upload = method === "POST" && path === "/v1/materials";
+  const headersIn = new Headers({
+    "Content-Type": "application/json",
+    "x-swadhyay": "1",
+  });
+  let body: ArrayBuffer | string | undefined;
+  if (upload) {
+    const size = Number(req.headers.get("content-length"));
+    if (!Number.isSafeInteger(size) || size <= 0)
+      return Response.json(
+        { detail: "A file with a known length is required." },
+        { status: 411 },
+      );
+    if (size > 10 * 1024 * 1024)
+      return Response.json(
+        { detail: "Choose a file up to 10 MiB." },
+        { status: 413 },
+      );
+    for (const key of [
+      "content-type",
+      "x-file-name",
+      "x-source-language",
+      "x-content-type",
+    ]) {
+      const value = req.headers.get(key);
+      if (value) headersIn.set(key, value);
+    }
+    body = await req.arrayBuffer();
+    if (body.byteLength !== size) return new Response(null, { status: 400 });
+  } else if (method !== "GET") {
+    body = await req.text();
+    if (body.length > 8000) return new Response(null, { status: 413 });
+  }
   const api = process.env.API_BASE_URL || "http://127.0.0.1:8000";
   const session = req.cookies.get("swadhyay_session")?.value || "";
+  headersIn.set("cookie", "swadhyay_session=" + session);
   const response = await fetch(api + path, {
     method,
     body,
     cache: "no-store",
     redirect: "error",
-    headers: {
-      cookie: "swadhyay_session=" + session,
-      "Content-Type": "application/json",
-      "x-swadhyay": "1",
-    },
-    signal: AbortSignal.timeout(55000),
+    headers: headersIn,
+    signal: AbortSignal.timeout(path === "/v1/courses" ? 100000 : 55000),
   });
   const headers = new Headers({
     "Content-Type": "application/json",

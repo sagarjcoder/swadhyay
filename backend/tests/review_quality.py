@@ -67,7 +67,7 @@ SAMPLES = [
 
 
 def examples():
-    for lang in curriculum.LANG:
+    for lang in ("en", "hi", "mix"):  # The fixtures contain these three variants.
         for index, (card, replies) in enumerate(SAMPLES):
             question = lessons.tr(lang, card["options"][0])
             for n, response in enumerate(replies):
@@ -118,7 +118,7 @@ def score(rows):
         base = expected[item["id"]]
         if any(item.get(k) != v for k, v in base.items() if v is not None):
             raise ValueError("Changed fixture")
-    for lang in curriculum.LANG:
+    for lang in ("en", "hi", "mix"):  # The fixtures contain these three variants.
         group = [r for r in rows if r["language"] == lang]
         graded = [
             r

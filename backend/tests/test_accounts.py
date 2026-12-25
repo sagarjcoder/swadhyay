@@ -311,3 +311,84 @@ class AccountTest(TestCase):
                     "DELETE", "/v1/me", json={"password": credentials["password"]}
                 )
                 client.close()
+
+    def test_lesson_worker_edits_and_practice_restore(self):
+        from app import assessment
+        from uuid import UUID
+
+        client = TestClient(app, headers={"x-swadhyay": "1"})
+        self.addCleanup(client.close)
+        email = secrets.token_hex(10) + "@example.com"
+        password = secrets.token_urlsafe(18)
+        response = client.post(
+            "/v1/signup",
+            json=dict(
+                email=email,
+                password=password,
+                profile=dict(
+                    name="T", age=25, language="en", goal="Study", background="Engineer"
+                ),
+            ),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.addCleanup(client.request, "DELETE", "/v1/me", json={"password": password})
+        reply = dict(
+            intent="background", focus="force", reply="What do you know about forces?"
+        )
+        with (
+            patch.object(providers, "client", object()),
+            patch.object(providers, "chat_json", return_value=reply),
+        ):
+            lesson = client.post(
+                "/v1/courses", json={"topic": "Newton's third law"}
+            ).json()
+            path = "/v1/courses/" + lesson["id"]
+
+            def send(action, **extra):
+                payload = dict(
+                    course=lesson["id"],
+                    revision=lesson["revision"],
+                    request_id=str(uuid4()),
+                    action=action,
+                    **extra,
+                )
+                response = client.post("/v1/turns", json=payload)
+                self.assertEqual(response.status_code, 200, response.text[:160])
+                lesson.update(response.json())
+                self.assertEqual(
+                    client.post("/v1/turns", json=payload).json()["revision"],
+                    lesson["revision"],
+                )
+
+            def lease():
+                # Scope the lease to this synthetic lesson even on a shared test DB.
+                with store.db() as conn:
+                    return conn.execute(
+                        "UPDATE courses SET assessment_lease=now()+interval '50 seconds' WHERE id=%s RETURNING id,state,assessment_lease",
+                        (UUID(lesson["id"]),),
+                    ).fetchone()
+
+            send("answer", text="I have studied mechanics.", channel="voice")
+            reply.update(intent="answer", reply="How do the forces compare?")
+            send("answer", text="The truck pushes harder.")
+            stale = lease()
+            old = lesson["turns"][-1]["id"]
+            send("correct", text="Equal and opposite.")
+            assessment.complete(stale, old, ("wrong", 0.98, "prism"))
+            state = client.get(path).json()
+            self.assertIsNone(state["stats"]["force"]["level"])
+            self.assertEqual(state["pending_count"], 1)
+            job = lease()
+            active = lesson["turns"][-1]["id"]
+            send("review")
+            assessment.complete(job, active, ("correct", 0.98, "prism"))
+            send("finish_review")
+            self.assertEqual(lesson["pending_count"], 0)
+            self.assertEqual(lesson["stats"]["force"]["level"], 3)
+            self.assertEqual(lesson["placement"][0]["result"], "correct")
+            self.assertEqual(lesson["skill"], "objects")
+            self.assertNotIn(
+                "question",
+                client.get("/v1/me").json()["courses"][0]["stats"]["force"]["proof"],
+            )
+            self.assertEqual(client.get(path).json()["revision"], lesson["revision"])

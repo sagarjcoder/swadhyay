@@ -1,4 +1,6 @@
-export type Lang = "en" | "hi" | "mix";
+import type { Lang } from "./languages";
+export type { Lang } from "./languages";
+export { words } from "./languages";
 export type Profile = {
   reply_style?: { prefix?: string; suffix?: string };
   name: string;
@@ -11,23 +13,54 @@ export type Profile = {
   band: string;
   supervised: boolean;
 };
+export type ReviewMetrics = {
+  due: number;
+  attempts: number;
+  correct: number;
+  retained: number;
+};
 export type Stat = {
+  reviews?: ReviewMetrics;
   due: string | null;
   level: number | null;
   preferred: string | null;
   needs_help: boolean;
   wins: number;
-  last?: { at: string; id: string; result: string; help: string };
+  last?: {
+    at: string;
+    id: string;
+    result: string;
+    help: string;
+    independent?: boolean;
+  };
+};
+/** An exact quote on one page of the learner's file. The server checks every quote. */
+export type Citation = { page: number; quote: string };
+/** The pages a lesson is about. */
+export type MaterialRef = {
+  id: string;
+  name: string;
+  page_count: number;
+  first_page: number;
+  last_page: number;
+};
+export type Material = {
+  id: string;
+  name: string;
+  mime: string;
+  source_language: string;
+  status: "queued" | "processing" | "ready" | "failed";
+  error: string | null;
+  created: string;
+  /** Null until the file is ready. */
+  page_count: number | null;
+  blank_pages: number[];
 };
 export type Course = {
   id: string;
   title: string;
-  metrics?: {
-    due: number;
-    attempts: number;
-    correct: number;
-    retained: number;
-  };
+  material?: MaterialRef | null;
+  metrics?: ReviewMetrics;
   stats: Record<string, Stat>;
   mode: string;
   ended: boolean;
@@ -48,6 +81,13 @@ export type Turn = {
   simulated: boolean;
   at: string;
   assessment: string;
+  /** Set after grading. Older turns do not have it. */
+  independent?: boolean;
+  review_due?: string;
+  fresh_task?: boolean;
+  strategy_verified?: boolean;
+  /** The sources of `question`. */
+  citations?: Citation[];
 };
 export type Lesson = Course & {
   agent?: boolean;
@@ -61,6 +101,7 @@ export type Lesson = Course & {
   support: string;
   revision: number;
   turns: Turn[];
+  pending_count?: number;
   skill: string;
   order: string[];
   titles: Record<string, string>;
@@ -78,7 +119,10 @@ export type Lesson = Course & {
   quick?: string;
   notice?: string;
   skipped?: string[];
-  placement: { skill: string; result: string; help: string }[];
+  placement: { id?: string; skill: string; result: string; help: string }[];
+  /** The sources of the current reply. */
+  citations?: Citation[];
+  skill_sources?: Record<string, Citation>;
 };
 export class ApiError extends Error {
   constructor(
@@ -93,12 +137,17 @@ export async function api<T>(
   data?: unknown,
   method = data ? "POST" : "GET",
 ): Promise<T> {
-  const r = await fetch("/v1/" + path, {
-    method,
-    cache: "no-store",
-    headers: { "Content-Type": "application/json", "x-swadhyay": "1" },
-    body: data ? JSON.stringify(data) : undefined,
-  });
+  return read<T>(
+    await fetch("/v1/" + path, {
+      method,
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", "x-swadhyay": "1" },
+      body: data ? JSON.stringify(data) : undefined,
+    }),
+  );
+}
+/** Returns the JSON of a response, or throws its status. */
+export async function read<T>(r: Response): Promise<T> {
   const json = await r.json().catch(() => ({}));
   if (!r.ok)
     throw new ApiError(
@@ -109,5 +158,3 @@ export async function api<T>(
     );
   return json as T;
 }
-export const words = (l: Lang, en: string, hi: string, mix?: string) =>
-  l === "hi" ? hi : l === "mix" && mix ? mix : en;

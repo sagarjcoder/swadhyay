@@ -10,7 +10,8 @@ from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
-from . import curriculum, harness, providers, store, mail, tutor
+from .languages import Language
+from . import curriculum, harness, providers, store, mail, tutor, materials
 from .store import Jsonb, db
 
 router = APIRouter(prefix="/v1")
@@ -36,7 +37,7 @@ class Profile(mail.Proof):
     age: int | None = Field(None, ge=1, le=120)
     background: str = Field(max_length=100)
     goal: str = Field(min_length=1, max_length=150)
-    language: Literal["en", "hi", "mix"]
+    language: Language
     level: Literal["starter", "regular", "advanced"] = "regular"
     interests: str = Field(default="", max_length=120)
     supervised: bool = False
@@ -63,8 +64,11 @@ class Signup(Credentials):
 
 
 class Topic(BaseModel):
-    language: Literal["en", "hi", "mix"] | None = None
-    topic: str = Field(min_length=2, max_length=500)
+    material_id: UUID | None = None
+    first_page: int | None = Field(default=None, ge=1)
+    last_page: int | None = Field(default=None, ge=1)
+    language: Language | None = None
+    topic: str = Field(default="", max_length=500)
     mode: Literal["guide", "student", "quick"] = "guide"
 
 
@@ -202,12 +206,13 @@ def home(user: User):
     with db() as c:
         courses = c.execute(
             """SELECT id,modified,state->>'title' title, state->'stats' stats,
-            state->>'mode' AS mode, state->'ended' ended, state->'placing' placing
+            state->'material' material, state->>'mode' AS mode, state->'ended' ended, state->'placing' placing
             FROM courses WHERE owner=%s ORDER BY modified DESC""",
             (user["id"],),
         ).fetchall()
     for course in courses:
         course["metrics"] = harness.metrics(course["stats"])
+        course["stats"] = harness.public_stats(course["stats"])
     return {
         "profile": {**user["profile"], "email": user["email"]},
         "courses": courses,
@@ -257,7 +262,11 @@ def export(user: User):
         data = c.execute(
             "SELECT id, state, modified FROM courses WHERE owner=%s", (user["id"],)
         ).fetchall()
-    return {"profile": user["profile"], "courses": data}
+    return {
+        "profile": user["profile"],
+        "courses": data,
+        "materials": materials.library(user, export=True),
+    }
 
 
 @router.delete("/me")
@@ -286,19 +295,68 @@ def public(row, user):
     )
 
 
+@router.post("/materials", status_code=202)
+async def upload_material(request: Request, user: User):
+    return await materials.upload(request, user)
+
+
+@router.get("/materials")
+def library(user: User):
+    return {"materials": materials.library(user)}
+
+
+@router.get("/materials/{mid}")
+def material(mid: UUID, user: User):
+    return materials.get(user, mid)
+
+
+@router.get("/materials/{mid}/pages/{number}")
+def material_page(mid: UUID, number: int, user: User):
+    row = materials.get(user, mid, pages=True)
+    if row["status"] != "ready":
+        raise HTTPException(409, "Material is not ready.")
+    if not 1 <= number <= row["page_count"]:
+        raise HTTPException(404, "Page not found.")
+    return row["pages"][number - 1]
+
+
+class DeleteMaterial(BaseModel):
+    delete_lessons: bool = False
+
+
+@router.delete("/materials/{mid}")
+def delete_material(mid: UUID, user: User, data: DeleteMaterial | None = None):
+    return materials.remove(user, mid, data and data.delete_lessons)
+
+
 @router.post("/courses")
 async def create(data: Topic, user: User):
     store.limit("plans:" + str(user["id"]), 8)
     topic = data.topic.strip()
-    if len(topic) < 2:
-        raise HTTPException(422)
+    if not data.material_id and (
+        len(topic) < 2 or data.first_page is not None or data.last_page is not None
+    ):
+        raise HTTPException(422, "Choose a material or enter a topic.")
+    ref = None
+    pages = None
+    if data.material_id:
+        ref, pages = materials.selection(
+            user, data.material_id, data.first_page, data.last_page
+        )
+        topic = topic or "Help me understand the main ideas of these selected pages."
     profile = {
         **user["profile"],
         "language": data.language or user["profile"]["language"],
     }
+    if pages:
+        profile["_pages"] = pages
     try:
         plan = await curriculum.plan(
-            topic, profile, profile["language"], data.mode == "quick"
+            topic,
+            profile,
+            profile["language"],
+            data.mode == "quick",
+            pages=pages,
         )
     except Exception as exc:
         logging.getLogger(__name__).warning(
@@ -306,7 +364,9 @@ async def create(data: Topic, user: User):
         )
         raise HTTPException(
             503,
-            "Could not build a course. Try another topic or the built-in physics lesson.",
+            "Could not build a lesson from this material. Try a smaller page range."
+            if pages
+            else "Could not build a course. Try another topic or the built-in physics lesson.",
         ) from None
     if plan["kind"] == "generated" and not await providers.suitable_for_learner(
         profile["band"], plan
@@ -320,6 +380,13 @@ async def create(data: Topic, user: User):
         "student" if data.mode == "student" else "guide",
         introduction=data.mode == "guide",
     )
+    if ref:
+        state.update(
+            material=ref,
+            topic=topic,
+            skill_sources=plan["skill_sources"],
+            citations=[plan["skill_sources"][state["skill"]]],
+        )
     if providers.client and data.mode != "quick":
         try:
             await tutor.begin(state, profile, topic)
@@ -331,11 +398,21 @@ async def create(data: Topic, user: User):
             state["language"], state["cards"][state["skill"]]["answer"]
         )
         state["support"] = "reveal"
+        if providers.client:
+            state["placing"] = False
     with db() as c:
+        if (
+            ref
+            and not c.execute(
+                "SELECT id FROM materials WHERE owner=%s AND id=%s FOR KEY SHARE",
+                (user["id"], data.material_id),
+            ).fetchone()
+        ):
+            raise HTTPException(404, "Material was removed.")
         row = c.execute(
-            """INSERT INTO courses(owner,state)
-            SELECT owner,%s FROM login_sessions WHERE token=%s AND expires>now() RETURNING id,revision,recent,state""",
-            (Jsonb(state), user["token"]),
+            """INSERT INTO courses(owner,state,material_id)
+            SELECT owner,%s,%s FROM login_sessions WHERE token=%s AND expires>now() RETURNING id,revision,recent,state""",
+            (Jsonb(state), data.material_id, user["token"]),
         ).fetchone()
     if not row:
         raise HTTPException(401)
@@ -362,11 +439,24 @@ async def turn(event: harness.Event, user: User):
     if event.revision != row["revision"]:
         raise HTTPException(409, "Lesson changed")
     store.limit("turn:" + str(user["id"]), 45)
+    profile = user["profile"]
+    if ref := row["state"].get("material"):
+        if not providers.client and event.action not in {
+            "end",
+            "clear_preferences",
+            "forget",
+            "finish_review",
+        }:
+            raise HTTPException(503, "Studying materials requires the tutor service.")
+        _, pages = materials.selection(
+            user, ref["id"], ref["first_page"], ref["last_page"]
+        )
+        profile = {**profile, "_pages": pages}
     try:
         state = await harness.step(
             row["state"],
             event,
-            profile=user["profile"],
+            profile=profile,
             style=user["profile"].get("reply_style"),
         )
     except tutor.TutorUnavailable:

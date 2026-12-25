@@ -1,9 +1,9 @@
+import { languages, spokenLanguages } from "./languages";
 import { useEffect, useRef, useState } from "react";
 import {
   Captions,
   Mic,
   MicOff,
-  AudioLines,
   Phone,
   PhoneOff,
   RotateCcw,
@@ -12,14 +12,22 @@ import {
   ArrowUp,
 } from "lucide-react";
 import { api, ApiError, Lang, Lesson, words } from "./api";
+import { htmlLang, isTall, Splash, useWide } from "./frame";
+import { Orb } from "./spark";
+import { Cites, SourceLinks, Viewer, type Spot } from "./viewer";
 import { useVoice } from "./voice";
-import "./live-call.css";
+import { lessonStage } from "./labels";
+import { mergeGrades } from "./progress";
+import { useGrades } from "./use-grades";
 
 type Props = {
   initial?: Lesson;
   language: Lang;
   greetingStyle?: { prefix?: string; suffix?: string };
   mode: string;
+  /** The language of the file, when the lesson is about one. */
+  source?: string;
+  saving?: (lesson: Lesson, text: string) => void;
   finish: (lesson: Lesson | null, draft: string) => void;
 };
 
@@ -34,6 +42,10 @@ function languageCommand(input: string): Lang | undefined {
     .toLowerCase()
     .replace(/[.,!?।]/g, "")
     .trim();
+  const native = spokenLanguages.find(
+    (code) => languages[code].toLowerCase() === text,
+  );
+  if (native) return native;
   if (
     /^(?:(?:please |can (?:you|we) )?(?:(?:switch|change|speak|talk|explain|continue|reply)(?: to| in)? )?)(?:hindi|हिंदी|हिन्दी)(?: please| (?:में|में ही|mein|me)(?: बात| baat)?(?: करो| करें| करिए| बताओ| बोलो| बोलिए| समझाओ| karo| bol[o]| samjhao)?)?$/.test(
       text,
@@ -54,6 +66,12 @@ function languageCommand(input: string): Lang | undefined {
     return "mix";
 }
 
+function spokenLanguage(text: string, detected?: string): Lang {
+  const language = spokenLanguages.find((code) => code === detected);
+  if (language && language !== "en") return language;
+  return hindiSpeech(text, detected) ? "hi" : "en";
+}
+
 function hindiSpeech(text: string, detected?: string) {
   return (
     detected === "hi" ||
@@ -68,8 +86,10 @@ export function LiveCall({
   initial,
   language,
   mode,
+  saving,
   finish,
   greetingStyle,
+  source,
 }: Props) {
   const [lesson, save] = useState<Lesson | null>(initial ?? null);
   const [started, setStarted] = useState(false);
@@ -80,6 +100,8 @@ export function LiveCall({
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [closing, setClosing] = useState(false);
+  const [spot, setSpot] = useState<Spot | null>(null);
+  const wide = useWide(1024);
   const locked = useRef(false);
   const leaving = useRef(false);
   const captionBox = useRef<HTMLDivElement>(null);
@@ -90,6 +112,10 @@ export function LiveCall({
   const pinned = useRef(false);
   const lang = lesson?.language ?? preference;
   const t = (en: string, hi: string, mix?: string) => words(lang, en, hi, mix);
+  const waiting = useGrades(lesson, busy || closing, locked, (next) =>
+    save((current) => current && mergeGrades(current, next)),
+  );
+  const stage = lesson && lessonStage(t, lesson);
   const topic = lesson?.title || t("New lesson", "नया पाठ", "Naya lesson");
   const role =
     (lesson?.mode ?? mode) === "student"
@@ -117,8 +143,8 @@ export function LiveCall({
       /^(?:hi|hello|hey|hello there|नमस्ते|हेलो|हैलो|repeat|दोहराओ)$/i.test(clean)
     ) {
       const next =
-        !pinned.current && lang === "en" && hindiSpeech(clean, detected)
-          ? "hi"
+        !pinned.current && lang === "en"
+          ? spokenLanguage(clean, detected)
           : lang;
       setPreference(next);
       voice.speak(0, false, next);
@@ -139,27 +165,25 @@ export function LiveCall({
     if (leaving.current) return;
     leaving.current = true;
     voice.stop();
+    // Release the microphone immediately. Keep this owner of the in-flight
+    // request mounted until it can hand back the committed revision or draft.
+    if (locked.current && lesson) saving?.(lesson, said);
     setClosing(true);
   }
   useEffect(() => {
     const el = dialog.current!;
+    if (closing) return;
     el.showModal();
+    el.querySelector<HTMLElement>(".btn")?.focus();
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       el.close();
       document.body.style.overflow = overflow;
     };
-  }, []);
+  }, [closing]);
   useEffect(() => {
-    if (!closing) return;
-    if (!busy) {
-      finish(lesson, draft);
-      return;
-    }
-    // The microphone stops synchronously. Don't trap someone in a slow course request.
-    const grace = setTimeout(() => finish(lesson, draft), 1200);
-    return () => clearTimeout(grace);
+    if (closing && !busy) finish(lesson, draft);
   }, [closing, busy, lesson, draft, finish]);
   useEffect(() => {
     if (!voice.connected || closing) return;
@@ -186,7 +210,7 @@ export function LiveCall({
   useEffect(() => {
     const el = captionBox.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [voice.caption, lesson, busy, captions]);
+  }, [voice.caption, lesson?.revision, busy, captions]);
   function start() {
     setError("");
     setStarted(true);
@@ -251,8 +275,8 @@ export function LiveCall({
     const generation = voice.generation.current;
     try {
       const replyLanguage =
-        !pinned.current && lang === "en" && hindiSpeech(text, detected)
-          ? "hi"
+        !pinned.current && lang === "en"
+          ? spokenLanguage(text, detected)
           : lang;
       if (!lesson) {
         setPreference(replyLanguage);
@@ -308,13 +332,17 @@ export function LiveCall({
               "पाठ शुरू नहीं हुआ। दूसरा विषय आज़माएँ।",
             ),
       );
-      if (lesson) setDraft((old) => [text, old].filter(Boolean).join(" "));
+      setDraft((old) => [text, old].filter(Boolean).join(" "));
       setSaid("");
       if (!leaving.current && voice.connected) voice.listen();
     } finally {
       locked.current = false;
       setBusy(false);
     }
+  }
+  if (closing) {
+    if (saving || !busy) return null;
+    return <Splash>{t("Preparing your lesson…", "पाठ तैयार हो रहा है…")}</Splash>;
   }
   const stopped = started && voice.state === "off";
   const connecting = voice.state === "connecting";
@@ -327,7 +355,11 @@ export function LiveCall({
       : connecting
         ? t("Connecting…", "जुड़ रहे हैं…")
         : speaking
-          ? t("Speaking", "बोल रहा हूँ")
+          ? t(
+              "Speaking. Tap the star to interrupt.",
+              "बोल रहा हूँ। रोकने के लिए तारे को छुएँ।",
+              "Bol raha hoon. Rokne ke liye star ko chhuein.",
+            )
           : thinking
             ? !lesson
               ? t("Preparing your lesson…", "पाठ तैयार हो रहा है…")
@@ -357,244 +389,284 @@ export function LiveCall({
     ? t("Unmute", "माइक खोलें")
     : t("Mute", "माइक बंद");
   const canInterrupt = speaking || (!busy && voice.state === "thinking");
+  const reply = [note, clueOnly ? "" : (lesson?.question ?? greeting)]
+    .filter(Boolean)
+    .join(" ");
+  const heard = voice.caption || said;
   return (
     <dialog
       ref={dialog}
       aria-label={t("Live call", "लाइव कॉल")}
-      lang={lang === "mix" ? "hi-Latn" : lang}
-      className="call"
+      lang={htmlLang(lang)}
+      className={"call" + (isTall(lang) ? " tall" : "")}
       onCancel={(e) => {
         e.preventDefault();
-        hangUp();
+        // Back or Escape closes the source first.
+        if (spot) setSpot(null);
+        else hangUp();
       }}
     >
-      <div className="callInner">
-        <div className="callBar">
-          <span className="callBrand">
-            <AudioLines size={21} /> Swadhyay
-          </span>
-          {started ? (
-            <span className="callTime">
-              <i className={voice.connected ? "ready" : ""} />
-              {clock(elapsed)}
+      <SourceLinks value={{ lang, source, show: setSpot }}>
+        <div className="call-main" inert={!!spot && !wide}>
+          <div className="call-top">
+            <span className="grow-1">
+              <b className="cut">{topic}</b>
+              <small>
+                {role}
+                {started && (
+                  <>
+                    {" · "}
+                    <span className="clock">{clock(elapsed)}</span>
+                  </>
+                )}
+              </small>
             </span>
-          ) : (
-            <button onClick={hangUp} aria-label={t("Close", "बंद करें")}>
-              <X />
-            </button>
-          )}
-        </div>
-        <section className="callStage">
-          <div className="callRole">
-            {role}
             <select
-              className="callLanguage"
-              aria-label="Call language"
+              aria-label={t("Language", "भाषा")}
               disabled={busy || connecting || closing}
               value={lang}
               onChange={(e) => void changeLanguage(e.target.value as Lang)}
             >
-              <option value="en">English</option>
-              <option value="hi">हिन्दी</option>
-              <option value="mix">Hinglish</option>
-            </select>
-          </div>
-          {!started && error && <p role="alert">{error}</p>}
-          <h1>{topic}</h1>
-          <button
-            ref={orb}
-            type="button"
-            className="callOrb"
-            data-phase={
-              speaking
-                ? "speaking"
-                : thinking || connecting
-                  ? "thinking"
-                  : voice.muted || stopped
-                    ? "paused"
-                    : "listening"
-            }
-            aria-label={t("Interrupt", "बीच में रोकें")}
-            disabled={!canInterrupt}
-            onClick={() => {
-              voice.interrupt();
-              voice.listen();
-            }}
-          >
-            <span className="callBloom" />
-            <span className="callBloom" />
-            <span className="callBloom" />
-            <span className="soundLines" aria-hidden="true">
-              {[12, 23, 36, 50, 33, 20, 12].map((h, i) => (
-                <i
-                  key={i}
-                  style={{ height: h, animationDelay: "-" + i * 0.17 + "s" }}
-                />
+              {spokenLanguages.map((code) => (
+                <option key={code} value={code} lang={htmlLang(code)}>
+                  {languages[code]}
+                </option>
               ))}
-            </span>
-          </button>
-          {!started ? (
-            <div className="callIntro">
-              <h2>{t("Talk with Swadhyay", "स्वाध्याय से बात करें")}</h2>
-              <p>
-                {lesson
-                  ? t(
-                      "Continue from this question. Speak naturally and interrupt anytime.",
-                      "इसी सवाल से जारी रखें। आप बीच में भी बोल सकते हैं।",
-                    )
-                  : t(
-                      "Say what you’d like to learn. You can interrupt anytime.",
-                      "बताएँ कि आप क्या सीखना चाहते हैं। आप बीच में भी बोल सकते हैं।",
-                    )}
-              </p>
-              <small>
-                {t(
-                  "Your microphone streams to Sarvam. Swadhyay saves lesson text and progress. It doesn’t store audio.",
-                  "आवाज़ Sarvam को भेजी जाती है। स्वाध्याय पाठ का टेक्स्ट और प्रगति सहेजता है। ऑडियो सहेजा नहीं जाता।",
-                )}
-              </small>
-            </div>
-          ) : (
-            <>
-              <h2 role="status" className="callStatus">
-                {status}
-              </h2>
-              {stopped ? (
-                <p>
-                  {voice.failed
-                    ? t(
-                        "Check microphone access and your connection, or return to text.",
-                        "माइक और कनेक्शन जाँचें या लिखकर जारी रखें।",
-                      )
-                    : t("Your microphone is off.", "आपका माइक बंद है।")}
-                </p>
-              ) : (
-                <>
-                  {voice.failed && (
-                    <p role="alert">
-                      {t(
-                        "Audio unavailable. Try Repeat.",
-                        "ऑडियो उपलब्ध नहीं। फिर सुनें।",
-                      )}
-                    </p>
-                  )}
-                  {error && <p role="alert">{error}</p>}
-                  {captions && (
-                    <div className="callCaption" ref={captionBox}>
-                      {(voice.caption || said) && (
-                        <p className="callYou">
-                          {t("You", "आप")} · {voice.caption || said}
-                        </p>
-                      )}
-                      {!busy && !voice.caption && (
-                        <p aria-live="polite">
-                          {note && <span>{note} </span>}
-                          {!clueOnly && (lesson?.question ?? greeting)}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  {!captions && (
-                    <p className="callTip">
-                      {t("Speak whenever you’re ready.", "जब चाहें बोलें।")}
-                    </p>
-                  )}
-                  {draft && (
-                    <form
-                      className="callDraft"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void submit(draft);
-                      }}
-                    >
-                      <label>
-                        {t(
-                          "Overlapping speech · review or say “send”",
-                          "साथ में बोली गई बात जाँचें या “भेजो” कहें",
-                        )}
-                        <textarea
-                          value={draft}
-                          onChange={(e) => setDraft(e.target.value)}
-                          rows={2}
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => setDraft("")}
-                        aria-label={t("Discard", "हटाएँ")}
-                      >
-                        <X />
-                      </button>
-                      <button
-                        disabled={busy || !draft.trim()}
-                        aria-label={t("Send", "भेजें")}
-                      >
-                        <ArrowUp />
-                      </button>
-                    </form>
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </section>
-        {!started ? (
-          <button
-            className="callStart"
-            disabled={busy || closing}
-            onClick={start}
-          >
-            <Phone size={20} />
-            {t("Start call", "कॉल शुरू करें")}
-          </button>
-        ) : (
-          <footer className="callControls">
-            {stopped ? (
-              <button onClick={start} disabled={busy || closing}>
-                <span>
-                  <RotateCcw />
-                </span>
-                {t("Reconnect", "फिर जुड़ें")}
+            </select>
+            {!started && (
+              <button
+                className="icon"
+                onClick={hangUp}
+                aria-label={t("Close", "बंद करें")}
+              >
+                <X size={22} />
               </button>
+            )}
+          </div>
+          <section className="stage">
+            <button
+              ref={orb}
+              type="button"
+              className="orb"
+              data-phase={
+                speaking
+                  ? "speaking"
+                  : thinking || connecting
+                    ? "thinking"
+                    : voice.muted || stopped
+                      ? "paused"
+                      : "listening"
+              }
+              aria-label={t("Interrupt", "बीच में रोकें")}
+              disabled={!canInterrupt}
+              onClick={() => {
+                voice.interrupt();
+                voice.listen();
+              }}
+            >
+              <Orb />
+            </button>
+            {!started ? (
+              <>
+                <h1>{t("Talk with Swadhyay", "स्वाध्याय से बात करें")}</h1>
+                <p className="you">
+                  {lesson
+                    ? t(
+                        "Continue from this question. Speak naturally and interrupt anytime.",
+                        "इसी सवाल से जारी रखें। आप बीच में भी बोल सकते हैं।",
+                      )
+                    : t(
+                        "Say what you’d like to learn. You can interrupt anytime.",
+                        "बताएँ कि आप क्या सीखना चाहते हैं। आप बीच में भी बोल सकते हैं।",
+                      )}
+                </p>
+                {error && (
+                  <p role="alert" className="you">
+                    {error}
+                  </p>
+                )}
+                <p className="fine">
+                  {t(
+                    "Your microphone streams to Sarvam. Swadhyay saves lesson text and progress. It doesn’t store audio.",
+                    "आवाज़ Sarvam को भेजी जाती है। स्वाध्याय पाठ का टेक्स्ट और प्रगति सहेजता है। ऑडियो सहेजा नहीं जाता।",
+                  )}
+                </p>
+              </>
             ) : (
               <>
-                <button
-                  onClick={voice.mute}
-                  disabled={!voice.connected}
-                  aria-pressed={voice.muted}
-                >
-                  <span>{voice.muted ? <MicOff /> : <Mic />}</span>
-                  {muteLabel}
-                </button>
-                <button
-                  onClick={() => setCaptions(!captions)}
-                  aria-pressed={captions}
-                >
-                  <span>
-                    <Captions />
-                  </span>
-                  {t("Captions", "कैप्शन")}
-                </button>
-                <button
-                  onClick={() => voice.speak(lesson?.revision ?? 0)}
-                  disabled={busy || !voice.connected}
-                >
-                  <span>
-                    <Volume2 />
-                  </span>
-                  {t("Repeat", "दोहराएँ")}
-                </button>
+                <p role="status" className="state">
+                  {status}
+                </p>
+                {started && !stopped && (stage || waiting) && (
+                  <p className="fine">
+                    {[stage, waiting && t("Checking in the background", "जाँच जारी है")]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                )}
+                {stopped ? (
+                  <p className="you">
+                    {voice.failed
+                      ? t(
+                          "Check microphone access and your connection, or return to text.",
+                          "माइक और कनेक्शन जाँचें या लिखकर जारी रखें।",
+                        )
+                      : t("Your microphone is off.", "आपका माइक बंद है।")}
+                  </p>
+                ) : (
+                  <>
+                    {voice.failed && (
+                      <p role="alert" className="you">
+                        {t(
+                          "Audio unavailable. Try Repeat.",
+                          "ऑडियो उपलब्ध नहीं। फिर सुनें।",
+                        )}
+                      </p>
+                    )}
+                    {error && (
+                      <p role="alert" className="you">
+                        {error}
+                      </p>
+                    )}
+                    {captions ? (
+                      <div
+                        className={"captions" + (reply.length > 180 ? " long" : "")}
+                        ref={captionBox}
+                      >
+                        {heard && (
+                          <p className="you">
+                            {t("You", "आप")}: {heard}
+                          </p>
+                        )}
+                        {!busy && !voice.caption && !connecting && (
+                          <>
+                            <p className="cap" aria-live="polite">
+                              {reply}
+                            </p>
+                            {lesson?.material && <Cites list={lesson.citations} />}
+                          </>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="you">
+                        {t("Speak whenever you’re ready.", "जब चाहें बोलें।")}
+                      </p>
+                    )}
+                  </>
+                )}
               </>
             )}
-            <button onClick={hangUp} className="hangUp" disabled={closing}>
-              <span>
-                <PhoneOff />
-              </span>
-              {t("End call", "कॉल बंद")}
+          </section>
+          {started && !stopped && draft && (
+            <form
+              className="overlap"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submit(draft);
+              }}
+            >
+              <label htmlFor="overlap">
+                {t(
+                  "You spoke while I was replying. Check this, or say “send”.",
+                  "साथ में बोली गई बात जाँचें या “भेजो” कहें",
+                )}
+              </label>
+              <div>
+                <textarea
+                  id="overlap"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  rows={2}
+                />
+                <button
+                  type="button"
+                  className="icon"
+                  onClick={() => setDraft("")}
+                  aria-label={t("Discard", "हटाएँ")}
+                >
+                  <X size={20} />
+                </button>
+                <button
+                  className="icon send"
+                  disabled={busy || !draft.trim()}
+                  aria-label={t("Send", "भेजें")}
+                >
+                  <ArrowUp size={20} />
+                </button>
+              </div>
+            </form>
+          )}
+          {!started ? (
+            <button
+              className="btn wide"
+              disabled={busy || closing}
+              onClick={start}
+            >
+              <Phone size={20} />
+              {t("Start call", "कॉल शुरू करें")}
             </button>
-          </footer>
+          ) : (
+            <footer className="controls">
+              {stopped ? (
+                <button onClick={start} disabled={busy || closing}>
+                  <span>
+                    <RotateCcw size={24} />
+                  </span>
+                  {t("Reconnect", "फिर जुड़ें")}
+                </button>
+              ) : (
+                <>
+                  <button
+                    onClick={voice.mute}
+                    disabled={!voice.connected}
+                    aria-pressed={voice.muted}
+                  >
+                    <span>
+                      {voice.muted ? <MicOff size={24} /> : <Mic size={24} />}
+                    </span>
+                    {muteLabel}
+                  </button>
+                  <button
+                    onClick={() => setCaptions(!captions)}
+                    aria-pressed={captions}
+                  >
+                    <span>
+                      <Captions size={24} />
+                    </span>
+                    {t("Captions", "कैप्शन")}
+                  </button>
+                  <button
+                    onClick={() => voice.speak(lesson?.revision ?? 0)}
+                    disabled={busy || !voice.connected}
+                  >
+                    <span>
+                      <Volume2 size={24} />
+                    </span>
+                    {t("Repeat", "दोहराएँ")}
+                  </button>
+                </>
+              )}
+              <button onClick={hangUp} className="hang" disabled={closing}>
+                <span>
+                  <PhoneOff size={24} />
+                </span>
+                {t("End call", "कॉल बंद")}
+              </button>
+            </footer>
+          )}
+        </div>
+        {spot && lesson?.material && (
+          // A modal dialog makes everything outside it inert, so the page opens inside.
+          <Viewer
+            material={lesson.material}
+            spot={spot}
+            lang={lang}
+            source={source}
+            close={() => setSpot(null)}
+            expired={hangUp}
+          />
         )}
-      </div>
+      </SourceLinks>
     </dialog>
   );
 }

@@ -1,7 +1,61 @@
 import { useState, type FormEvent } from "react";
+import { ArrowLeft, Eye, EyeOff } from "lucide-react";
 import { api, ApiError } from "./api";
+import { Oops } from "./frame";
+import type { Translator } from "./labels";
 
-type Translator = (a: string, b: string) => string;
+/** A password box with a button that shows the text. */
+export function PasswordField({
+  t,
+  name,
+  label,
+  autoComplete,
+  placeholder,
+  value,
+  change,
+}: {
+  t: Translator;
+  name: string;
+  label: string;
+  autoComplete: string;
+  placeholder?: string;
+  value?: string;
+  change?: (text: string) => void;
+}) {
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="field">
+      <label htmlFor={"f-" + name}>{label}</label>
+      <span className="reveal">
+        <input
+          id={"f-" + name}
+          name={name}
+          type={shown ? "text" : "password"}
+          required
+          minLength={10}
+          maxLength={128}
+          autoComplete={autoComplete}
+          placeholder={placeholder}
+          value={value}
+          onChange={change && ((e) => change(e.target.value))}
+        />
+        <button
+          type="button"
+          className="icon"
+          onClick={() => setShown(!shown)}
+          aria-label={
+            shown
+              ? t("Hide password", "पासवर्ड छिपाएँ", "Password chhipayein")
+              : t("Show password", "पासवर्ड दिखाएँ", "Password dikhayein")
+          }
+        >
+          {shown ? <EyeOff size={20} /> : <Eye size={20} />}
+        </button>
+      </span>
+    </div>
+  );
+}
+
 type ProofProps = {
   t: Translator;
   email: string;
@@ -93,12 +147,18 @@ export function Verify({ t, email, recovery, submit, cancel }: ProofProps) {
   }
   return (
     <form onSubmit={send}>
+      <div className="sheet-top">
+        <button type="button" disabled={busy} className="text" onClick={cancel}>
+          <ArrowLeft size={18} />
+          {t("Back", "वापस")}
+        </button>
+      </div>
       <h2>
         {recovery
           ? t("Reset password", "पासवर्ड बदलें")
           : t("Guardian approval", "अभिभावक की मंज़ूरी")}
       </h2>
-      <label>
+      <label className="field">
         {t("Email", "ईमेल")}
         <input
           type="email"
@@ -110,28 +170,26 @@ export function Verify({ t, email, recovery, submit, cancel }: ProofProps) {
         />
       </label>
       {guardian && (
-        <>
-          <label>
-            {t("Parent or guardian email", "माता-पिता या अभिभावक का ईमेल")}
-            <input
-              type="email"
-              required
-              readOnly={sent}
-              value={adult}
-              onChange={(e) => setAdult(e.target.value)}
-            />
-          </label>
+        <label className="field">
+          {t("Parent or guardian email", "माता-पिता या अभिभावक का ईमेल")}
+          <input
+            type="email"
+            required
+            readOnly={sent}
+            value={adult}
+            onChange={(e) => setAdult(e.target.value)}
+          />
           <small>
             {t(
               "Your guardian must read the notice and enter their own approval code.",
               "अभिभावक सूचना पढ़कर खुद स्वीकृति कोड दर्ज करें।",
             )}
           </small>
-        </>
+        </label>
       )}
       {sent && (
         <>
-          <p role="status" className="top">
+          <p role="status" className="hint">
             {recovery
               ? t(
                   "If there’s an account for this email, its code will arrive shortly.",
@@ -140,25 +198,24 @@ export function Verify({ t, email, recovery, submit, cancel }: ProofProps) {
               : t("Codes expire after 10 minutes.", "कोड 10 मिनट तक मान्य हैं।")}
           </p>
           {inbox && (
-            <div className="note">
-              <small>
-                {t(
-                  "Local mode keeps messages on this computer.",
-                  "स्थानीय मोड में ईमेल इसी कंप्यूटर पर रहते हैं।",
-                )}
-              </small>
+            <p className="hint">
+              {t(
+                "Local mode keeps messages on this computer.",
+                "स्थानीय मोड में ईमेल इसी कंप्यूटर पर रहते हैं।",
+              )}
+              <br />
               <a
                 href={inbox}
-                className="link"
+                className="text brand"
                 target="_blank"
                 rel="noopener noreferrer"
               >
                 {t("Open local inbox ↗", "स्थानीय इनबॉक्स खोलें ↗")}
               </a>
-            </div>
+            </p>
           )}
           {recovery && (
-            <label>
+            <label className="field">
               {t("Email code", "ईमेल कोड")}
               <input
                 required
@@ -172,7 +229,7 @@ export function Verify({ t, email, recovery, submit, cancel }: ProofProps) {
             </label>
           )}
           {guardian && (
-            <label>
+            <label className="field">
               {t("Guardian approval code", "अभिभावक का कोड")}
               <input
                 required
@@ -180,27 +237,23 @@ export function Verify({ t, email, recovery, submit, cancel }: ProofProps) {
                 pattern="[0-9]{8}"
                 maxLength={8}
                 name="guardian_code"
+                placeholder="00000000"
               />
             </label>
           )}
           {recovery && (
-            <label>
-              {t("New password", "नया पासवर्ड")}
-              <input
-                required
-                autoComplete="new-password"
-                name="password"
-                type="password"
-                minLength={10}
-                maxLength={128}
-                placeholder={t("At least 10 characters", "कम से कम 10 अक्षर")}
-              />
-            </label>
+            <PasswordField
+              t={t}
+              name="password"
+              label={t("New password", "नया पासवर्ड")}
+              autoComplete="new-password"
+              placeholder={t("At least 10 characters", "कम से कम 10 अक्षर")}
+            />
           )}
         </>
       )}
-      {error && <p role="alert">{error}</p>}
-      <button className="primary full" disabled={busy}>
+      {error && <Oops>{error}</Oops>}
+      <button className="btn wide" disabled={busy}>
         {busy
           ? "…"
           : !sent
@@ -209,21 +262,13 @@ export function Verify({ t, email, recovery, submit, cancel }: ProofProps) {
               ? t("Save password", "पासवर्ड सहेजें")
               : t("Confirm", "पुष्टि करें")}
       </button>
-      <div className="spread">
-        <button type="button" disabled={busy} className="link" onClick={cancel}>
-          {t("Back", "वापस")}
-        </button>
-        {sent && (
-          <button
-            className="link"
-            type="button"
-            disabled={busy}
-            onClick={request}
-          >
+      {sent && (
+        <p className="swap">
+          <button type="button" disabled={busy} onClick={request}>
             {t("Resend code", "कोड फिर भेजें")}
           </button>
-        )}
-      </div>
+        </p>
+      )}
     </form>
   );
 }

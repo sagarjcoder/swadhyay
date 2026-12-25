@@ -11,6 +11,7 @@ from contextlib import suppress
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from sarvamai.types.realtime_audio_input import RealtimeAudioInput
 
+from .languages import LOCALES
 from . import controls, harness, providers, store
 
 app = FastAPI(title="Swadhyay speech")
@@ -71,10 +72,7 @@ def spoken_message(lesson):
 
 def speech_text(ticket, snapshot, live):
     if ticket["course"] is None:
-        greeting = harness.tr(
-            snapshot["language"],
-            "What would you like to learn today?|आज आप क्या सीखना चाहते हैं?|Aaj aap kya seekhna chahte hain?",
-        )
+        greeting = LOCALES[snapshot["language"]].greeting
         return controls.format_reply(greeting, snapshot.get("reply_style"))
     lesson = harness.view(snapshot, snapshot.get("reply_style"))
     text = spoken_message(lesson)
@@ -102,14 +100,19 @@ async def read_aloud(ws, ticket, revision, generation, live=False, language=None
     if not snapshot:
         await ws.send_json({"event": "silent", "id": generation})
         return
-    if ticket["course"] is None and language in ("en", "hi", "mix"):
+    if ticket["course"] is None and isinstance(language, str) and language in LOCALES:
         snapshot = {**snapshot, "language": language}
-    hindi = snapshot["language"] != "en"
+    locale = LOCALES[snapshot["language"]]
+    if not locale.speech:
+        await ws.send_json({"event": "silent", "id": generation})
+        return
     params = dict(
         text=speech_text(ticket, snapshot, live)[:900],
         model="bulbul:v4-flash",
-        speaker="aparna_hi_customer" if hindi else "aparna_en_edtech",
-        language_code="hi-IN" if hindi else "en-IN",
+        speaker="aparna_en_edtech"
+        if snapshot["language"] == "en"
+        else "aparna_hi_customer",
+        language_code=locale.speech,
         speech_sample_rate=24000,
     )
     started = False
@@ -213,7 +216,9 @@ async def listen(ws, channel):
         if name in {"transcript.partial", "transcript.final", "vad.speech_start"}:
             message = {"event": name, "text": getattr(packet, "text", "")}
             detected = str(getattr(packet, "language", "")).lower().split("-")[0]
-            if name == "transcript.final" and detected in {"hi", "en"}:
+            if detected == "od":
+                detected = "or"
+            if name == "transcript.final" and detected in LOCALES:
                 message["language"] = detected
             await ws.send_json(message)
         elif name == "error":

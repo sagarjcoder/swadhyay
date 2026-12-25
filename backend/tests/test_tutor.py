@@ -80,6 +80,16 @@ class TutorTest(IsolatedAsyncioTestCase):
         self.assertIsNone(self.s["stats"]["0"]["level"])
         self.grade.assert_not_awaited()
 
+    async def test_conversational_preference_request(self):
+        preference = "use cricket examples in future lessons"
+        await self.send(
+            f"Please remember to {preference}.",
+            intent="conversation",
+            remember=preference,
+        )
+        self.assertEqual(self.s["preferences_change"], [preference])
+        self.grade.assert_not_awaited()
+
     async def test_memory_requires_a_current_request(self):
         await self.send(
             "Always use music examples",
@@ -186,6 +196,7 @@ class TutorTest(IsolatedAsyncioTestCase):
     async def test_course_needs_no_question_bank(self):
         card = dict(
             title="Recursion",
+            example="A countdown stops at zero.",
             rubric="Understand a base case",
             hint="Think about termination",
             answer="A base case stops recursion.",
@@ -194,7 +205,18 @@ class TutorTest(IsolatedAsyncioTestCase):
         with patch.object(
             providers,
             "generate",
-            return_value=dict(title="Recursion", skills=[card] * 4),
+            return_value=dict(
+                title="Recursion",
+                skills=[
+                    dict(card, probe=q)
+                    for q in (
+                        card["probe"],
+                        "What shrinks?",
+                        "What is returned?",
+                        "Where is the stack?",
+                    )
+                ],
+            ),
         ):
             plan = await curriculum.plan("Recursion", self.profile, "en")
         state = harness.fresh(plan, self.profile, introduction=False)

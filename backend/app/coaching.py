@@ -219,7 +219,7 @@ async def guide(s, turn, intent):
             "en": ["One", "Two", "Three"],
             "hi": ["एक", "दो", "तीन"],
             "mix": ["Ek", "Do", "Teen"],
-        }[lang]
+        }.get(lang, ["1", "2", "3"])
         stop = "।" if lang == "hi" else "."
         options = [x.strip().rstrip(".।") for x in options]
         question += " " + " ".join(

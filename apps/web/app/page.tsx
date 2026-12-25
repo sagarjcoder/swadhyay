@@ -1,125 +1,259 @@
 "use client";
 
-import { useState, useEffect, type FormEvent } from "react";
-import {
-  Phone,
-  ArrowUpRight,
-  ArrowRight,
-  BookOpen,
-  LoaderCircle,
-  Plus,
-  Trash2,
-  Clock3,
-  ChevronLeft,
-  RefreshCcw,
-} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import {
   api,
-  type Account,
-  type Lesson,
-  type Course,
   ApiError,
-  words,
+  type Account,
+  type Course,
+  type Lang,
+  type Lesson,
 } from "./api";
-import { Brand } from "./art";
-import { ProfileForm } from "./auth";
-import { LiveCall } from "./live-call";
+import { AccountPage, Auth } from "./auth";
 import { Classroom } from "./classroom";
+import { Frame, Oops, Splash } from "./frame";
+import { Home } from "./home";
+import { fill, translator, type Mode } from "./labels";
+import { Library } from "./library";
+import { reviewTotals, shouldResume } from "./progress";
+import { LiveCall } from "./live-call";
+import {
+  sourceLang,
+  startError,
+  statusWords,
+  useMaterials,
+  type Attached,
+  type Range,
+} from "./materials";
+import type { Nav } from "./sidebar";
+import { Source, type Removal } from "./source";
+import { Upload, useDrop, useUpload } from "./upload";
 
-export default function Home() {
+/** The page behind a lesson or a call. */
+type Place =
+  | { at: "home" | "account" | "library" }
+  | {
+      at: "source";
+      id: string;
+      range?: Range;
+      /** An upload matched this saved file. */
+      known?: boolean;
+      from: "home" | "library";
+    };
+
+async function openSaved(id: string) {
+  const l = await api<Lesson>("courses/" + id);
+  if (!shouldResume(l)) return l;
+  try {
+    return await api<Lesson>("turns", {
+      action: "resume",
+      revision: l.revision,
+      course: l.id,
+      request_id: crypto.randomUUID(),
+    });
+  } catch (error) {
+    // Concurrent opens may have already selected the due task.
+    if (error instanceof ApiError && error.status === 409)
+      return api<Lesson>("courses/" + id);
+    throw error;
+  }
+}
+
+export default function Page() {
   const [me, setMe] = useState<Account | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [profile, setProfile] = useState(false);
+  const [unloaded, setUnloaded] = useState(false);
+  const [place, setPlace] = useState<Place>({ at: "home" });
   const [calling, setCalling] = useState(false);
   const [callDraft, setCallDraft] = useState("");
   const [lesson, setLesson] = useState<Lesson | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState("guide");
+  // "new" while a lesson is made, or the id of the lesson that is opening.
+  const [busy, setBusy] = useState("");
+  const [mode, setMode] = useState<Mode>("guide");
   const [topic, setTopic] = useState("");
-  const lang = me?.profile.language || "en";
-  const t = (en: string, hi: string) => words(lang, en, hi);
-  const suggestions = [
-    "Newton’s third law",
-    "How do skills differ from normal instructions to an LLM?",
-    t("How does compound interest work?", "चक्रवृद्धि ब्याज कैसे काम करता है?"),
-  ];
+  const [attached, setAttached] = useState<Attached | null>(null);
+  const [news, setNews] = useState("");
+  const [returning, setReturning] = useState<"" | "plain" | "kept">("");
+  /** The email of the last learner, so that another learner does not get this one's work. */
+  const owner = useRef("");
+  const focusComposer = useRef(false);
+  const [folded, setFolded] = useState(false);
+  // The composer can change the language for new lessons. The profile keeps the default.
+  const [chosen, setChosen] = useState<Lang | null>(null);
+  const lang = chosen ?? me?.profile.language ?? "en";
+  const t = translator(lang);
 
-  function clear() {
+  const files = useMaterials(me?.profile.email, expired, (m) =>
+    setNews(m.name + ": " + statusWords(t, m)),
+  );
+  const file = files.list?.find((m) => m.id === attached?.id);
+  const up = useUpload({
+    done(m) {
+      files.put(m);
+      setNews(m.name + ": " + statusWords(t, m));
+      if (place.at === "home") attach(m.id);
+      else
+        go({
+          at: "source",
+          id: m.id,
+          known: m.status === "ready",
+          from: "library",
+        });
+    },
+    expired,
+    cancelled: () => void files.load(),
+  });
+  useEffect(() => {
+    // Another tab removed the attached file.
+    if (!attached || !files.list || file) return;
+    setAttached(null);
+    setError(startError(t, 404, true));
+  }, [attached, files.list, file]);
+  useDrop(!!me && !lesson && !calling && !busy && place.at !== "account", (f) => {
+    if (me?.ai) up.pick(f);
+  });
+
+  /** Leaves the lesson or the call. The question and the attached file stay. */
+  function go(next: Place) {
     setCalling(false);
     setCallDraft("");
     setLesson(null);
-    setProfile(false);
     setError("");
-    setTopic("");
-    setMode("guide");
+    setPlace(next);
     history.replaceState(null, "", "/");
   }
-  async function refresh(first = false) {
-    setLoading(true);
-    setError("");
+  /** The question and the file were used, or belong to another learner. */
+  function used() {
+    setTopic("");
+    setAttached(null);
+    setMode("guide");
+  }
+  function forget() {
+    used();
+    files.forget();
+    up.close();
+    go({ at: "home" });
+    owner.current = "";
+  }
+  function attach(id: string, range?: Range) {
+    setAttached({ id, range });
+    go({ at: "home" });
+    focusComposer.current = true;
+  }
+  /** Any 401. After a new sign-in, the learner comes back to the same place. */
+  function expired() {
+    setChosen(lang);
+    setMe(null);
+    setUnloaded(false);
+    // On the first load, a lesson in the address must open after the sign-in.
+    if (!owner.current) return;
+    setReturning(
+      topic.trim() || attached || up.draft?.file ? "kept" : "plain",
+    );
+    go(place);
+  }
+  async function load(first = false) {
     try {
       const account = await api<Account>("me");
+      const { email } = account.profile;
+      if (owner.current && owner.current !== email) forget();
+      owner.current = email;
+      setReturning("");
       setMe(account);
       const id = new URLSearchParams(location.search).get("lesson");
-      if (first && id && account.courses.some((c) => c.id === id)) {
-        setLesson(await api<Lesson>("courses/" + id));
-      } else clear();
+      if (first && id && account.courses.some((c) => c.id === id))
+        setLesson(await openSaved(id));
+      setUnloaded(false);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        setMe(null);
-        clear();
-      } else
+      if (e instanceof ApiError && e.status === 401) expired();
+      else {
+        setUnloaded(true);
         setError(
           t(
             "Couldn’t load your lessons. Please retry.",
             "पाठ लोड नहीं हुए। फिर कोशिश करें।",
           ),
         );
-    } finally {
-      setLoading(false);
+      }
     }
   }
+  async function refresh() {
+    setLoading(true);
+    setError("");
+    await load(true);
+    setLoading(false);
+  }
   useEffect(() => {
-    void refresh(true);
+    void refresh();
   }, []);
+  function home() {
+    go({ at: "home" });
+    void load();
+  }
+  /** Keep the course list current even when a grade arrives between turns. */
+  function keep(l: Lesson) {
+    setMe((old) => {
+      if (!old) return old;
+      const before = old.courses.find((c) => c.id === l.id);
+      const course: Course = {
+        id: l.id,
+        title: l.title,
+        stats: l.stats,
+        mode: l.mode,
+        ended: l.ended,
+        placing: l.placing,
+        material: l.material,
+        metrics: reviewTotals(l.stats),
+      };
+      return {
+        ...old,
+        courses: before
+          ? old.courses.map((c) => (c.id === l.id ? course : c))
+          : [course, ...old.courses],
+      };
+    });
+  }
   function enter(l: Lesson) {
     history.replaceState(null, "", "/?lesson=" + l.id);
     setLesson(l);
+    setPlace({ at: "home" });
     setError("");
+    setNews("");
+    keep(l);
   }
   async function open(course?: Course, call = false) {
-    if (busy) return;
-    setBusy(true);
+    // An attached file must never be left out of a new lesson.
+    if (busy || (!course && attached && !file)) return;
+    setBusy(course?.id ?? "new");
     setError("");
     try {
       const l = course
-        ? await api<Lesson>("courses/" + course.id)
-        : await api<Lesson>("courses", { topic: topic.trim(), mode });
-      const due = Object.values(l.stats).some(
-        (r) => r.due && Date.parse(r.due) <= Date.now(),
-      );
-      if (
-        course &&
-        due &&
-        !l.simulated &&
-        !l.ended &&
-        l.reason !== "due" &&
-        !l.support
-      )
-        enter(
-          await api<Lesson>("turns", {
-            action: "resume",
-            revision: l.revision,
-            course: l.id,
-            request_id: crypto.randomUUID(),
-          }),
-        );
-      else enter(l);
+        ? await openSaved(course.id)
+        : await api<Lesson>("courses", {
+            topic: topic.trim(),
+            mode,
+            language: lang,
+            ...(file && {
+              material_id: file.id,
+              first_page: attached?.range?.first,
+              last_page: attached?.range?.last,
+            }),
+          });
+      setCallDraft("");
+      if (!course) used();
+      enter(l);
       if (call) setCalling(true);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) await refresh();
-      else if (
+      const status = e instanceof ApiError ? e.status : 0;
+      if (status === 401) expired();
+      else if (!course && file) {
+        setError(startError(t, status, me?.profile.band === "18+"));
+        if (status === 404) {
+          files.drop(file.id);
+          setAttached(null);
+        }
+      } else if (
         e instanceof ApiError &&
         e.status === 422 &&
         me?.profile.band !== "18+"
@@ -138,278 +272,214 @@ export default function Home() {
           ),
         );
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
   async function remove(course: Course) {
-    if (
-      !confirm(
-        t("Delete this course and its history?", "पाठ और उसका इतिहास हटाएँ?"),
-      )
-    )
-      return;
     try {
       await api("courses/" + course.id, undefined, "DELETE");
-      await refresh();
     } catch {
-      setError(t("Couldn’t delete this lesson.", "पाठ नहीं हटा।"));
+      return t("Couldn’t delete this lesson.", "पाठ नहीं हटा।");
     }
-  }
-  if (loading)
-    return (
-      <div className="splash">
-        <Brand />
-        <LoaderCircle className="spin" />
-      </div>
+    setMe(
+      (old) =>
+        old && {
+          ...old,
+          courses: old.courses.filter((c) => c.id !== course.id),
+        },
     );
-  if (calling && me)
+    if (lesson?.id === course.id) go({ at: "home" });
+  }
+  async function removeFile(id: string, withLessons: boolean): Promise<Removal> {
+    const name = files.list?.find((m) => m.id === id)?.name ?? "";
+    try {
+      await api(
+        "materials/" + id,
+        withLessons ? { delete_lessons: true } : undefined,
+        "DELETE",
+      );
+    } catch (e) {
+      const status = e instanceof ApiError ? e.status : 0;
+      if (status === 409) return "linked";
+      if (status === 401) expired();
+      // 404 means that another tab removed it.
+      if (status !== 404) return "failed";
+    }
+    if (attached?.id === id) setAttached(null);
+    files.drop(id);
+    go({ at: "library" });
+    setNews(
+      fill(t("{file} was removed.", "{file} हटा दी गई।", "{file} hata di gayi."), {
+        file: name,
+      }),
+    );
+    if (withLessons) await load();
+    return "gone";
+  }
+
+  if (loading || busy === "new")
     return (
-      <LiveCall
-        greetingStyle={me.profile.reply_style}
+      <Frame lang={lang}>
+        <Splash>
+          {busy && (
+            <p>{t("Preparing your lesson…", "पाठ तैयार हो रहा है…")}</p>
+          )}
+        </Splash>
+      </Frame>
+    );
+  if (!me)
+    return unloaded ? (
+      <Frame lang={lang}>
+        <div className="splash">
+          <Oops>{error}</Oops>
+          <button className="btn" onClick={() => void refresh()}>
+            {t("Try again", "फिर कोशिश करें", "Phir try karein")}
+          </button>
+        </div>
+      </Frame>
+    ) : (
+      <Auth
+        key={returning}
         language={lang}
-        initial={lesson ?? undefined}
-        mode={mode}
-        finish={(completed, draft) => {
-          setCalling(false);
-          if (completed) {
-            setCallDraft(draft);
-            enter(completed);
-          } else if (draft) setTopic(draft);
+        returning={returning}
+        done={() => {
+          setChosen(null);
+          void refresh();
         }}
       />
     );
-  if (lesson && me)
+  if (calling)
+    return (
+      <Frame lang={lang}>
+        <LiveCall
+          greetingStyle={me.profile.reply_style}
+          language={lang}
+          source={sourceLang(
+            files.list?.find((m) => m.id === lesson?.material?.id),
+          )}
+          initial={lesson ?? undefined}
+          mode={mode}
+          finish={(completed, draft) => {
+            setCalling(false);
+            if (completed) {
+              setCallDraft(draft);
+              used();
+              enter(completed);
+            } else if (draft) setTopic(draft);
+          }}
+        />
+      </Frame>
+    );
+  const nav: Nav = {
+    me,
+    busy,
+    error,
+    dismiss: () => setError(""),
+    folded,
+    fold: () => setFolded(!folded),
+    open: (course) => void open(course),
+    remove,
+    home,
+    account: () => go({ at: "account" }),
+    materials: files.list,
+    library: () => {
+      setNews("");
+      go({ at: "library" });
+    },
+    inLibrary: !lesson && (place.at === "library" || place.at === "source"),
+    news,
+    sheet: up.draft && <Upload lang={lang} up={up} />,
+  };
+  if (!lesson && place.at === "account")
+    return (
+      <AccountPage
+        nav={nav}
+        language={lang}
+        saved={() => {
+          setChosen(null);
+          return load();
+        }}
+        leave={() => {
+          setChosen(lang);
+          forget();
+          setMe(null);
+        }}
+      />
+    );
+  if (lesson)
     return (
       <Classroom
+        key={lesson.id}
+        nav={nav}
         initial={lesson}
         initialDraft={callDraft}
-        back={() => void refresh()}
+        changed={keep}
+        back={home}
+      />
+    );
+  const shown = place.at === "source" ? place : null;
+  const opened = files.list?.find((m) => m.id === shown?.id);
+  if (shown && opened)
+    return (
+      <Source
+        nav={nav}
+        lang={lang}
+        m={opened}
+        range={shown.range}
+        setRange={(range) => setPlace({ ...shown, range })}
+        known={!!shown.known}
+        back={() => go({ at: shown.from })}
+        use={() => attach(opened.id, shown.range)}
+        add={(camera) => (camera ? up.choose(true) : up.open())}
+        remove={(withLessons) => removeFile(opened.id, withLessons)}
+        refresh={() => load()}
+        expired={expired}
+      />
+    );
+  if (place.at === "library" || shown)
+    return (
+      <Library
+        nav={nav}
+        lang={lang}
+        failed={files.failed}
+        retry={() => void files.load()}
+        add={up.open}
+        show={(id) => go({ at: "source", id, from: "library" })}
       />
     );
   return (
-    <div className="shell" lang={lang}>
-      <header className="mast spread">
-        <button
-          onClick={() => {
-            if (profile) clear();
-          }}
-        >
-          <Brand />
-        </button>
-        {me ? (
-          profile ? (
-            <button className="link" onClick={clear}>
-              <ChevronLeft size={18} />
-              {t("All lessons", "सभी पाठ")}
-            </button>
-          ) : (
-            <button className="row user" onClick={() => setProfile(true)}>
-              <span className="avatar">{me.profile.name[0]}</span>
-              {me.profile.name}
-            </button>
-          )
-        ) : (
-          <small className="team">INVOKERS</small>
-        )}
-      </header>
-      {error && (
-        <div className="alert row" role="alert">
-          {error}
-          <button onClick={() => refresh()} aria-label="Retry">
-            <RefreshCcw size={16} />
-          </button>
-        </div>
-      )}
-      {!me || profile ? (
-        <ProfileForm
-          key={me ? "account" : "welcome"}
-          profile={me?.profile}
-          language={lang}
-          done={() => void refresh()}
-          leave={() => {
-            clear();
-            setMe(null);
-          }}
-        />
-      ) : (
-        <main className="desk">
-          <div className="eyebrow">
-            {t("Welcome", "स्वागत है")}, {me.profile.name}
-          </div>
-          <h1>
-            {t("What are you ", "आज क्या ")}
-            <em>{t("curious about?", "सीखना है?")}</em>
-          </h1>
-          <form
-            className="topicBox"
-            onSubmit={(e: FormEvent) => {
-              e.preventDefault();
-              void open();
-            }}
-          >
-            <textarea
-              aria-label={t("Topic", "विषय")}
-              required
-              minLength={2}
-              maxLength={500}
-              placeholder={t(
-                "Ask a question or type a topic…",
-                "सवाल या विषय लिखें…",
-              )}
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-            />
-            <div className="spread wrap">
-              <div className="tabs">
-                {["guide", "student", "quick"].map((m, i) => (
-                  <button
-                    type="button"
-                    key={m}
-                    aria-pressed={mode === m}
-                    onClick={() => setMode(m)}
-                  >
-                    {
-                      [
-                        t("Guide me", "सिखाओ"),
-                        t("I’ll teach you", "मैं सिखाऊँगा"),
-                        t("Quick answer", "सीधा जवाब"),
-                      ][i]
-                    }
-                  </button>
-                ))}
-              </div>
-              <div className="callLaunch">
-                <button
-                  type="button"
-                  className="callLink"
-                  disabled={!me.ai || busy || topic.trim().length === 1}
-                  onClick={() =>
-                    topic.trim() ? void open(undefined, true) : setCalling(true)
-                  }
-                >
-                  <Phone size={17} />
-                  {t("Live call", "लाइव कॉल")}
-                </button>
-                <button
-                  disabled={busy || topic.trim().length < 2}
-                  className="primary"
-                >
-                  {busy ? (
-                    <>
-                      <LoaderCircle size={18} className="spin" />
-                      {t("Preparing…", "तैयारी…")}
-                    </>
-                  ) : (
-                    <>
-                      {t("Start", "शुरू करें")}
-                      <ArrowRight size={17} />
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </form>
-          <p className="description">
-            {mode === "guide"
-              ? t(
-                  "Tell me what you know. I’ll ask a few questions, then you’ll teach it back.",
-                  "पहले बताइए कि आपको क्या आता है। कुछ सवालों के बाद आप मुझे समझाएँगे।",
-                )
-              : mode === "student"
-                ? t(
-                    "You explain the idea. Your AI student asks about gaps.",
-                    "आप समझाएँ। विद्यार्थी की तरह AI सवाल पूछेगा।",
-                  )
-                : t(
-                    "Get a direct explanation, then practice if you like.",
-                    "सीधा जवाब पाएँ और चाहें तो अभ्यास करें।",
-                  )}
-          </p>
-          <div className="row wrap examples">
-            {suggestions.map((x, i) => (
-              <button key={x} disabled={busy} onClick={() => setTopic(x)}>
-                <Plus size={14} />
-                {i === 1
-                  ? t("LLM skills vs. prompts", "LLM स्किल और प्रॉम्प्ट")
-                  : i === 0
-                    ? t(x, "न्यूटन का तीसरा नियम")
-                    : x}
-              </button>
-            ))}
-          </div>
-          {!me.ai && (
-            <p role="alert">
-              {t(
-                "Offline practice only. New topics, voice and free-text grading need a Sarvam key.",
-                "ऑफ़लाइन अभ्यास। नए विषय, आवाज़ और जाँच के लिए Sarvam कुंजी चाहिए।",
-              )}
-            </p>
-          )}
-          <section className="shelf">
-            <h2>{t("Your lessons", "आपके पाठ")}</h2>
-            {!me.courses.length ? (
-              <div className="empty row">
-                <BookOpen />
-                {t(
-                  "Your first lesson and review dates will appear here.",
-                  "यहाँ आपके पाठ और दोहराने की तारीखें दिखेंगी।",
-                )}
-              </div>
-            ) : (
-              me.courses.map((c) => {
-                const due = Object.values(c.stats).filter(
-                  (r) => r.due && Date.parse(r.due) <= Date.now(),
-                ).length;
-                return (
-                  <div key={c.id} className="lessonRow row">
-                    <button
-                      className="spread"
-                      disabled={busy}
-                      onClick={() => open(c)}
-                    >
-                      <span>
-                        <b>{c.title}</b>
-                        <small className="row">
-                          <Clock3 size={14} />
-                          {due
-                            ? t("Review due", "दोहराने का समय")
-                            : c.ended
-                              ? t("View recap", "सारांश देखें")
-                              : c.placing
-                                ? t("Assessment", "स्तर जाँच")
-                                : t("Practice", "अभ्यास")}
-                        </small>
-                        {!!c.metrics?.due && (
-                          <small className="reviewData">
-                            {t("Retained in 24h", "24 घंटे में याद")}{" "}
-                            {c.metrics.retained}/{c.metrics.due}
-                            {" · "}
-                            {t("Participation", "भागीदारी")}{" "}
-                            {c.metrics.attempts}/{c.metrics.due}
-                            {" · "}
-                            {t("Accuracy", "सटीकता")}{" "}
-                            {c.metrics.attempts
-                              ? c.metrics.correct + "/" + c.metrics.attempts
-                              : "—"}
-                          </small>
-                        )}
-                      </span>
-                      <ArrowUpRight size={22} />
-                    </button>
-                    <button
-                      disabled={busy}
-                      onClick={() => remove(c)}
-                      aria-label={t("Delete lesson", "पाठ हटाएँ")}
-                    >
-                      <Trash2 size={17} />
-                    </button>
-                  </div>
-                );
-              })
-            )}
-          </section>
-        </main>
-      )}
-    </div>
+    <Home
+      nav={nav}
+      lang={lang}
+      setLang={setChosen}
+      mode={mode}
+      setMode={setMode}
+      topic={topic}
+      setTopic={setTopic}
+      start={() => void open()}
+      call={() =>
+        topic.trim() || file ? void open(undefined, true) : setCalling(true)
+      }
+      retry={unloaded ? () => void refresh() : undefined}
+      up={up}
+      file={file}
+      attached={attached}
+      attach={attach}
+      detach={() => {
+        setAttached(null);
+        setError("");
+        focusComposer.current = true;
+      }}
+      openFile={() =>
+        attached &&
+        go({
+          at: "source",
+          id: attached.id,
+          range: attached.range,
+          from: "home",
+        })
+      }
+      wanted={focusComposer}
+    />
   );
 }

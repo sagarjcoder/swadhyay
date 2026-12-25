@@ -381,6 +381,7 @@ class HarnessTest(IsolatedAsyncioTestCase):
     async def test_generated_questions_are_in_language_and_not_answer_options(self):
         card = dict(
             title="इंडेक्स",
+            example="किताब की सूची देखिए।",
             rubric="सूची",
             hint="सोचिए",
             answer="सूची में खोजें।",
@@ -389,7 +390,16 @@ class HarnessTest(IsolatedAsyncioTestCase):
         )
 
         def material(first):
-            return dict(title="इंडेक्स", skills=[first, card, card, card])
+            return dict(
+                title="इंडेक्स",
+                skills=[
+                    first,
+                    *(
+                        dict(card, probe=q)
+                        for q in ("क्या मिला?", "क्या घटा?", "क्या बढ़ा?")
+                    ),
+                ],
+            )
 
         invalid = material(dict(card, questions=["डेटा को बदलना", "कैसे?", "कब?", "कहाँ?"]))
         with patch.object(

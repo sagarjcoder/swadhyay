@@ -8,19 +8,20 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import assessment, routes, store
+from . import assessment, routes, store, materials
 
 
 @asynccontextmanager
 async def startup(app):
     with store.db() as c:
         c.execute(store.SCHEMA)
-    task = asyncio.create_task(assessment.worker())
+    tasks = [asyncio.create_task(fn()) for fn in (assessment.worker, materials.worker)]
     try:
         yield
     finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 app = FastAPI(title="Swadhyay", version="0.2.0", lifespan=startup)
@@ -71,7 +72,12 @@ async def private_data(request: Request, call_next):
         "ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
     ).split(","):
         return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
-    if int(request.headers.get("content-length", "0")) > 16000:
+    limit = (
+        materials.MAX_BYTES
+        if request.method == "POST" and request.url.path == "/v1/materials"
+        else 16000
+    )
+    if int(request.headers.get("content-length", "0")) > limit:
         return JSONResponse({"detail": "Request too large"}, status_code=413)
     if (
         request.method not in {"GET", "HEAD"}

@@ -1,9 +1,29 @@
 """Reviewed content. Stable identifiers keep evidence independent of language."""
 
+from .languages import LESSON_TEXT
+
 
 def tr(language, text):
     parts = text.split("|")
-    return parts[{"en": 0, "hi": 1, "mix": 2}[language]] if len(parts) == 3 else text
+    if len(parts) != 3:
+        return text
+    if language in LESSON_TEXT:
+        return LESSON_TEXT[language].get(parts[0], parts[0])
+    return parts[{"hi": 1, "mix": 2}.get(language, 0)]
+
+
+# Checked horizontal acceleration magnitudes for an isolated pair of skaters.
+SKATER_EXAMPLE = (
+    "On smooth ice, two skaters push on each other with 60 N each. "
+    "Using a = F / m, the 30 kg skater accelerates at 2 m/s² and the 60 kg skater at 1 m/s². "
+    "The forces are equal in size even though the accelerations differ.|"
+    "चिकनी बर्फ़ पर दो स्केटर एक दूसरे पर 60 न्यूटन का बल लगाते हैं। "
+    "a = F / m से 30 किलो वाले का त्वरण 2 मीटर प्रति सेकंड वर्ग और 60 किलो वाले का 1 मीटर प्रति सेकंड वर्ग है। "
+    "त्वरण अलग हैं लेकिन बल का परिमाण बराबर है।|"
+    "Smooth ice par do skaters ek doosre ko 60 N se push karte hain. "
+    "a = F / m se 30 kg waale ka acceleration 2 m/s² aur 60 kg waale ka 1 m/s² hai. "
+    "Acceleration alag hai lekin force ka magnitude same hai."
+)
 
 
 # Each scenario has a matched question and answer for each skill.
@@ -16,7 +36,7 @@ SKILLS = {
         "options": [
             "A truck and a bicycle collide. Which feels the greater force?|ट्रक और साइकिल की टक्कर में किस पर ज़्यादा बल लगता है?|Truck aur cycle ki takkar mein kis par zyada force lagta hai?",
             "Two skaters push apart. Does the heavier skater exert more force?|दो स्केटर एक दूसरे को धक्का देते हैं। क्या भारी स्केटर ज़्यादा बल लगाता है?|Do skaters push karte hain. Kya heavy skater zyada force lagata hai?",
-            "Two boats push apart. How do the forces on them compare?|दो नावें एक दूसरे को धकेलती हैं। उन पर लगे बलों की तुलना कैसे करोगे?|Do boats ek doosre ko push karti hain. Forces kaise compare honge?",
+            "Two boats push apart. One pushes the other east with 45 N. What force would a sensor on the first boat measure, and why?|दो नावें एक दूसरे को धकेलती हैं। पहली नाव दूसरी को पूर्व की ओर 45 न्यूटन के बल से धकेलती है। पहली नाव का सेंसर कितना बल मापेगा और क्यों?|Do boats alag hoti hain. Pehli boat doosri ko east ki taraf 45 N se push karti hai. Pehli boat ka sensor kitna force dikhayega aur kyun?",
             "A crash simulation reports 80 N on one cart and 50 N on the other at the same instant. Can both contact readings be right?|टक्कर में एक ही क्षण पर एक गाड़ी पर 80 N और दूसरी पर 50 N संपर्क बल दिखता है। क्या दोनों माप सही हैं?|Collision mein same instant par 80 N aur 50 N contact force dikhe. Kya dono readings sahi hain?",
         ],
     },

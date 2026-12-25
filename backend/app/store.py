@@ -33,6 +33,20 @@ ALTER TABLE courses ADD COLUMN IF NOT EXISTS assessment_lease timestamptz NOT NU
 CREATE INDEX IF NOT EXISTS pending_assessments ON courses(modified)
     WHERE state @? '$.turns[*] ? (@.assessment == "pending")';
 CREATE INDEX IF NOT EXISTS courses_owner ON courses(owner,modified DESC);
+CREATE TABLE IF NOT EXISTS materials (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    owner uuid NOT NULL REFERENCES learners ON DELETE CASCADE,
+    name text NOT NULL, mime text NOT NULL, size_bytes integer NOT NULL,
+    source_language text NOT NULL, content_type text NOT NULL, fingerprint text NOT NULL,
+    status text NOT NULL DEFAULT 'queued', error text, raw bytea, job_id text, pages jsonb,
+    page_count integer, blank_pages integer[] NOT NULL DEFAULT '{}',
+    created timestamptz NOT NULL DEFAULT now(), lease timestamptz NOT NULL DEFAULT now(),
+    failures integer NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS materials_owner ON materials(owner,created DESC);
+CREATE INDEX IF NOT EXISTS materials_queue ON materials(lease) WHERE status IN ('queued','processing');
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS material_id uuid REFERENCES materials(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS courses_material ON courses(material_id);
 CREATE TABLE IF NOT EXISTS voice_tickets (
     ticket text PRIMARY KEY, token text NOT NULL REFERENCES login_sessions ON DELETE CASCADE,
     course uuid REFERENCES courses ON DELETE CASCADE,
