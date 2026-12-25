@@ -1,0 +1,8 @@
+**
+!backend/
+!backend/app/
+!backend/app/*.py
+!backend/tests/
+!backend/tests/*.py
+!backend/requirements.txt
+!chat.py

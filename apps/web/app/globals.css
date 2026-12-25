@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+body {
+  background: #fffdf7;
+  color: #203848;
+  font-family: Arial, sans-serif;
+}
+
+button:enabled {
+  cursor: pointer;
+}
+
+button:focus-visible {
+  outline: 3px solid #bf4a1a;
+  outline-offset: 3px;
+}
+
+:lang(hi) h1 {
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+
+@media (max-width: 360px) {
+  header > div:first-child { font-size: 1.2rem; }
+  header button { padding-inline: 0.5rem; }
+}
