@@ -3,15 +3,26 @@ import os
 import secrets
 from typing import Annotated, Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from . import (
+    agentops,
+    curriculum,
+    harness,
+    mail,
+    materials,
+    providers,
+    reminders,
+    store,
+    tutor,
+)
 from .languages import Language
-from . import curriculum, harness, providers, store, mail, tutor, materials
 from .store import Jsonb, db
 
 router = APIRouter(prefix="/v1")
@@ -41,6 +52,17 @@ class Profile(mail.Proof):
     level: Literal["starter", "regular", "advanced"] = "regular"
     interests: str = Field(default="", max_length=120)
     supervised: bool = False
+    review_reminders: bool = Field(False, strict=True)
+    time_zone: str = Field("UTC", max_length=80)
+
+    @field_validator("time_zone")
+    @classmethod
+    def valid_zone(cls, zone):
+        try:
+            ZoneInfo(zone)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("Unknown time zone") from None
+        return zone
 
     def safe(self, previous=None):
         if self.age is None and not previous:
@@ -204,6 +226,7 @@ def logout(user: User, response: Response):
 @router.get("/me")
 def home(user: User):
     with db() as c:
+        reminder = reminders.current(c, user)
         courses = c.execute(
             """SELECT id,modified,state->>'title' title, state->'stats' stats,
             state->'material' material, state->>'mode' AS mode, state->'ended' ended, state->'placing' placing
@@ -216,13 +239,23 @@ def home(user: User):
     return {
         "profile": {**user["profile"], "email": user["email"]},
         "courses": courses,
+        "reminder": reminder,
         "ai": bool(providers.client),
     }
+
+
+@router.get("/me/reminder")
+def review_notice(user: User):
+    with db() as c:
+        return reminders.current(c, user)
 
 
 @router.patch("/me")
 def settings(data: Profile, user: User):
     profile = data.safe(user["profile"]["band"])
+    for key in ("review_reminders", "time_zone"):
+        if key not in data.model_fields_set and key in user["profile"]:
+            profile[key] = user["profile"][key]
     guardian = user["guardian_digest"]
     if profile["band"] != user["profile"]["band"]:
         if guardian and (
@@ -424,6 +457,36 @@ def lesson(course: UUID, user: User):
     return public(store.get_course(user, course), user)
 
 
+@router.get("/courses/{course}/teaching")
+def teaching_history(course: UUID, user: User):
+    with db() as c:
+        if not c.execute(
+            "SELECT 1 FROM courses WHERE id=%s AND owner=%s", (course, user["id"])
+        ).fetchone():
+            raise HTTPException(404, "Lesson not found")
+        return c.execute(
+            """SELECT id,skill,created,status,prior,reason,report,evidence,
+                recipe-'test_case' AS tactic,calls,errors,tokens,latency_ms
+            FROM teaching_versions WHERE course=%s
+            ORDER BY id DESC LIMIT 50""",
+            (course,),
+        ).fetchall()
+
+
+@router.post("/courses/{course}/teaching/{version}/rollback")
+def revert_tactic(course: UUID, version: int, user: User):
+    with db() as c:
+        if not c.execute(
+            """SELECT 1 FROM courses c JOIN teaching_versions v ON c.id=v.course
+            WHERE c.id=%s AND c.owner=%s AND v.id=%s FOR UPDATE OF c""",
+            (course, user["id"], version),
+        ).fetchone():
+            raise HTTPException(404, "Teaching version not found")
+        if not agentops.rollback(c, version, "reverted by learner"):
+            raise HTTPException(409, "Teaching version is no longer active")
+    return {"ok": True}
+
+
 @router.delete("/courses/{course}")
 def delete_course(course: UUID, user: User):
     with db() as c:
@@ -439,7 +502,7 @@ async def turn(event: harness.Event, user: User):
     if event.revision != row["revision"]:
         raise HTTPException(409, "Lesson changed")
     store.limit("turn:" + str(user["id"]), 45)
-    profile = user["profile"]
+    profile = {**user["profile"], "_course": row["id"]}
     if ref := row["state"].get("material"):
         if not providers.client and event.action not in {
             "end",

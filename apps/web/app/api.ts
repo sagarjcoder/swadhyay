@@ -2,6 +2,8 @@ import type { Lang } from "./languages";
 export type { Lang } from "./languages";
 export { words } from "./languages";
 export type Profile = {
+  review_reminders?: boolean;
+  time_zone?: string;
   reply_style?: { prefix?: string; suffix?: string };
   name: string;
   email: string;
@@ -66,7 +68,13 @@ export type Course = {
   ended: boolean;
   placing: boolean;
 };
-export type Account = { profile: Profile; courses: Course[]; ai: boolean };
+export type Reminder = { course: string; skill: string; sent: string };
+export type Account = {
+  profile: Profile;
+  courses: Course[];
+  ai: boolean;
+  reminder?: Reminder | null;
+};
 export type Turn = {
   id: string;
   language?: Lang;

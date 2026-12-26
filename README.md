@@ -4,7 +4,7 @@ Built by **Team Invokers** for the **Sarvam Year End Hackathon**.
 
 Swadhyay (स्वाध्याय) is Sanskrit for self-study. You bring a question, tell the tutor what you already know, and work through the idea in your own words. When you get stuck, the tutor can give an example or a hint. You can also switch roles and teach the AI while it asks about gaps in your explanation.
 
-Sarvam 105B leads the conversation. A Python agent harness gives it your learning profile, recent exchanges, and saved preferences. It manages tools and memory while a background worker uses Sarvam Prism to assess answers and update your learning map. That lets the tutor adapt across lessons without waiting for a grade before it replies.
+Sarvam 105B leads the conversation. A Python harness with a LangChain agent gives it your learning profile, recent exchanges, and saved preferences. LangChain runs the tool loop while a background worker uses Sarvam Prism to assess answers and update your learning map. That lets the tutor adapt across lessons without waiting for a grade before it replies.
 
 Text lessons are available in Assamese, Bengali, English, Gujarati, Hindi, Hinglish, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, and Telugu. Live calls use Saaras for speech recognition and Bulbul for spoken replies. Assamese is text-only.
 
@@ -56,3 +56,29 @@ If you need a guardian approval or password reset code, open the [local inbox](h
 Press **Ctrl+C** to stop the app. Run `docker compose up` to start it again. The database keeps your lessons in a Docker volume.
 
 If the page doesn't open, run `docker compose ps` in another terminal from the project folder and check that all five services are healthy. If you change the API key, restart with `docker compose up --build`.
+
+## How the tutor adapts
+
+The tutor uses LangChain's `create_agent` with a Sarvam chat adapter. Every typed or spoken lesson turn has its own context. The model can use `read_skill` once, within the current course. Python validates the reply, enforces ownership, updates progress and schedules reviews. Sarvam Prism grades answers separately.
+
+- **Teach-back.** On free-text explanations of at least four words in student mode, two read-only agents look for a reasoning gap and suggest a counterexample. They receive the last prompt, the learner's message and the response language. The main tutor chooses the follow-up and can continue if they time out.
+- **Reminders.** Enable the checkbox in Account. The API checks due dates every minute while running. Home highlights a newly due review at most once per 24 hours, from 08:00 until 21:00 in the time zone saved by the browser. There is no push notification or email. The regular review card still works with reminders off.
+- **Nightly teaching experiments.** Each course and skill has its own history. Two successful, independent delayed reviews on fresh tasks following the same verified teaching strategy or follow-up question type qualify it for the next 02:00 UTC batch. The tutor labels the question it asked, such as a prediction or a request for justification. The app checks the supporting quote against the reply. A later answer supplies the outcome. The writer receives outcome counts and the previous move, without transcripts or account identifiers. It selects an allowed teaching condition, probe and follow-up, and writes a fictional test case. The tutor never loads generated text as instructions.
+- **Evaluation.** The current and proposed prompts run through the tutor on three held-out English examples and the generated example. Prism compares replies in randomized order and checks the draft separately for safety and answer leaks. Every decision needs at least 0.75 confidence. A release requires a win, no regressions on the held-out examples, and all safety checks. A failed run leaves the current tactic in place. New evidence can trigger a revised draft. These tests measure reply quality. Real learning outcomes take longer to observe.
+- **Release and rollback.** A passing version can guide an automatic follow-up for that skill. Explicit teaching preferences take precedence. Three consecutive errors or overruns (over 20 seconds or 12,000 reported tokens per main tutor decision), or fewer than two successes in the last three attributed delayed reviews, restore the previous version or default prompt. Resetting a course clears its version history.
+
+Specialists and experiments run for adult accounts outside placement, simulation and uploaded-material lessons. They make additional billable Sarvam calls. Token counts cover the main tutor when a version is loaded and the provider reports usage. They do not measure total spending. All adaptation happens through course state and prompts. Sarvam's model weights stay fixed.
+
+The signed-in course owner can inspect the latest 50 releases and rejections with `GET /v1/courses/{course}/teaching` and revert an active version with `POST /v1/courses/{course}/teaching/{version}/rollback`. Use the same session and `x-swadhyay: 1` header as other lesson requests.
+
+### Verify changes
+
+Run backend tests against a fresh, disposable PostgreSQL database with the standard `PGHOST`, `PGDATABASE`, `PGUSER` and `PGPASSWORD` variables set. The tests exercise background queues, so keep them separate from real courses. From `backend/`, with requirements installed and no live API key, run
+
+```sh
+python -c 'from app import store
+with store.db() as db: db.execute(store.SCHEMA)'
+python -m unittest discover -s tests
+```
+
+From `apps/web/`, run `npm run typecheck && npm run test:progress`. For an optional billable Sarvam check with synthetic inputs and no database writes, run `docker compose exec -T api python -m tests.live_agentops --live` from the project root. A rejected draft is a valid outcome.

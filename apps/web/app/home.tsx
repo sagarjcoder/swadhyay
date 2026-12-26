@@ -1,10 +1,11 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowRight } from "lucide-react";
-import type { Lang, Material } from "./api";
+import { api, type Lang, type Material, type Reminder } from "./api";
 import { Brand } from "./art";
 import { Composer } from "./composer";
 import { Oops } from "./frame";
 import { fill, isDue, translator, type Mode } from "./labels";
+import { reminderCourse } from "./progress";
 import { Offline } from "./library";
 import type { Attached } from "./materials";
 import { LessonRow, MenuButton, Shell, useDrawer, type Nav } from "./sidebar";
@@ -79,7 +80,36 @@ function Start({
   });
   const { me } = nav;
   const name = me.profile.name;
-  const due = me.courses.find((c) => Object.values(c.stats).some(isDue));
+  const [notice, setNotice] = useState(me.reminder);
+  useEffect(() => {
+    setNotice(me.reminder);
+    if (!me.profile.review_reminders) return;
+    let active = true;
+    let pending = false;
+    async function refresh() {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const next = await api<Reminder | null>("me/reminder");
+        if (active) setNotice(next);
+      } catch {
+        // The regular due card still works offline.
+        if (active) setNotice(null);
+      } finally {
+        pending = false;
+      }
+    }
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [me.reminder, me.profile.review_reminders]);
+  const reminded = reminderCourse(me, notice);
+  const due =
+    reminded || me.courses.find((c) => Object.values(c.stats).some(isDue));
   const count = due ? Object.values(due.stats).filter(isDue).length : 0;
   const others = me.courses.filter((c) => c !== due).slice(0, 3);
   // The second idea has a short label, but it sends the full question.
@@ -210,6 +240,9 @@ function Start({
               />
               <span className="grow-1">
                 <b>
+                  {reminded && (
+                    <>{t("Review reminder", "दोहराने की याद", "Review reminder")} · </>
+                  )}
                   {count === 1
                     ? t(
                         "One idea to recall today",

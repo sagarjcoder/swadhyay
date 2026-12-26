@@ -466,6 +466,8 @@ function AccountForm({
     const raw = Object.fromEntries(new FormData(event.currentTarget));
     const data = {
       name: raw.name,
+      review_reminders: !!raw.review_reminders,
+      time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
       age: age ? Number(age) : null,
       background: raw.background,
       interests: raw.interests,
@@ -595,6 +597,18 @@ function AccountForm({
                 </select>
               </label>
               <LevelCards t={t} level={profile.level} />
+              <label className="tick">
+                <input
+                  name="review_reminders"
+                  type="checkbox"
+                  defaultChecked={!!profile.review_reminders}
+                />
+                {t(
+                  "Remind me in the app when a review is due",
+                  "दोहराने का समय होने पर ऐप में याद दिलाएँ",
+                  "Review ka time ho toh app mein yaad dilayein",
+                )}
+              </label>
               {(error || nav.error) && <Oops>{error || nav.error}</Oops>}
               <button className="btn wide" disabled={busy}>
                 {busy ? (

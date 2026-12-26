@@ -1,4 +1,14 @@
-import type { Lesson, ReviewMetrics, Stat, Turn } from "./api";
+import type { Account, Lesson, Reminder, ReviewMetrics, Stat, Turn } from "./api";
+
+/** Only highlight a reminder that still matches this account and a due skill. */
+export function reminderCourse(me: Account, notice?: Reminder | null, now = Date.now()) {
+  if (!me.profile.review_reminders || !notice) return;
+  const sent = Date.parse(notice.sent);
+  if (!Number.isFinite(sent) || now - sent >= 86_400_000) return;
+  const course = me.courses.find((item) => item.id === notice.course);
+  const due = course?.stats[notice.skill]?.due;
+  if (due && Date.parse(due) <= now) return course;
+}
 
 export function hasPendingGrades(l: Lesson) {
   return l.pending_count === undefined

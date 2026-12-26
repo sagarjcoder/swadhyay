@@ -8,8 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .languages import Language, LESSON_TEXT
-from . import coaching, controls, curriculum, providers
+from . import coaching, controls, curriculum, providers, tactics
+from .languages import LESSON_TEXT, Language
 from .lessons import CASES, CORRECT, choices, tr
 
 Skill = Literal["force", "objects", "direction", "mass", "0", "1", "2", "3"]
@@ -270,6 +270,7 @@ def view(s, style=None):
             "starting_point",
             "teach_after_checks",
             "diagnostic",
+            "_prompt_version",
             "suggestions",
             "style_change",
             "preferences_change",
@@ -505,6 +506,7 @@ def record(s, turn, now):
             independent and bool(baseline) and now <= due + timedelta(days=1)
         )
         turn["review_due"] = r["due"]
+        tactics.signal(turn, proof, now)
     if independent:
         if (
             delayed
@@ -534,6 +536,8 @@ def record(s, turn, now):
         if delayed or not proof:
             r["proof"] = {k: turn[k] for k in ("strategy", "at", "id", "case", "task")}
             r["proof"]["strategy_verified"] = verified
+            r["proof"]["teaching_version"] = turn.get("teaching_version")
+            r["proof"]["question_type"] = turn.get("question_type")
             r["proof"]["question"] = turn["question"]
         r["level"] = max(r["level"] or 0, 3)
         r["needs_help"] = False

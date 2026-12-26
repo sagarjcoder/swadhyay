@@ -9,6 +9,7 @@ import {
   isAttempt,
   latestEvidence,
   mergeGrades,
+  reminderCourse,
   reviewTotals,
   shouldResume,
 } from "../app/progress.ts";
@@ -152,4 +153,20 @@ test("review navigation respects the oldest due skill and protects a session in 
     { material: {}, ai: false },
   ])
     assert.equal(shouldResume({ ...l, ...state }), false);
+});
+
+test("reminders only highlight the matching due skill with current consent", () => {
+  const now = Date.parse(at);
+  const course = { id: "physics", stats: { force: { due: at } } };
+  const me = { profile: { review_reminders: true }, courses: [course] };
+  const notice = { course: "physics", skill: "force", sent: at };
+  assert.equal(reminderCourse(me, notice, now), course);
+  assert.equal(reminderCourse(me, { ...notice, course: "other" }, now), undefined);
+  assert.equal(reminderCourse(me, { ...notice, skill: "mass" }, now), undefined);
+  assert.equal(reminderCourse(me, notice, now + 86_400_000), undefined);
+  course.stats.force.due = null;
+  assert.equal(reminderCourse(me, notice, now), undefined);
+  course.stats.force.due = at;
+  me.profile.review_reminders = false;
+  assert.equal(reminderCourse(me, notice, now), undefined);
 });

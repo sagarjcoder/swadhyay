@@ -8,14 +8,22 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import assessment, routes, store, materials
+from . import agentops, assessment, materials, reminders, routes, store
 
 
 @asynccontextmanager
 async def startup(app):
     with store.db() as c:
         c.execute(store.SCHEMA)
-    tasks = [asyncio.create_task(fn()) for fn in (assessment.worker, materials.worker)]
+    tasks = [
+        asyncio.create_task(fn())
+        for fn in (
+            assessment.worker,
+            materials.worker,
+            reminders.worker,
+            agentops.worker,
+        )
+    ]
     try:
         yield
     finally:

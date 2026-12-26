@@ -6,7 +6,7 @@ from datetime import datetime
 
 from psycopg.types.json import Jsonb
 
-from . import curriculum, harness, providers, store
+from . import agentops, curriculum, harness, providers, store
 
 log = logging.getLogger(__name__)
 
@@ -74,7 +74,14 @@ def complete(job, turn_id, result):
             return
         state = row["state"]
         # An edit, reset or deletion can invalidate the original turn.
-        apply(state, turn_id, *result)
+        if apply(state, turn_id, *result):
+            graded = next(t for t in state["turns"] if t["id"] == turn_id)
+            # An optional analytics write must never lose an otherwise valid grade.
+            try:
+                with c.transaction():
+                    agentops.reviewed(c, job["id"], state, graded)
+            except Exception as exc:
+                log.warning("Teaching signal unavailable (%s)", type(exc).__name__)
         c.execute(
             "UPDATE courses SET state=%s,assessment_lease='epoch' WHERE id=%s",
             (Jsonb(state), job["id"]),
