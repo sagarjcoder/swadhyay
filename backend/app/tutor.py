@@ -1066,7 +1066,11 @@ async def respond(s, e, now, profile):
 def load_tactic(course, skill):
     try:
         with store.db() as c:
-            return agentops.active(c, course, skill)
+            version = agentops.active(c, course, skill)
+            if version:
+                # An incompatible saved recipe must not prevent a lesson.
+                tactics.Recipe.model_validate(version["recipe"])
+            return version
     except Exception as exc:
         log.warning("Optional tactic unavailable (%s)", type(exc).__name__)
 

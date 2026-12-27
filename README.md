@@ -71,9 +71,17 @@ Specialists and experiments run for adult accounts outside placement, simulation
 
 The signed-in course owner can inspect the latest 50 releases and rejections with `GET /v1/courses/{course}/teaching` and revert an active version with `POST /v1/courses/{course}/teaching/{version}/rollback`. Use the same session and `x-swadhyay: 1` header as other lesson requests.
 
+### Worker recovery
+
+Workers use PostgreSQL to reserve jobs for a limited time. If a worker stops, another can take over after the reservation expires. Late results from the first worker cannot overwrite the replacement's work. Retries can incur additional Sarvam charges.
+
+- **Grading** processes answers in order. A worker reserves an answer for 50 seconds. If grading is unavailable, it can retry after 5 seconds and then 30 seconds. After three unsuccessful attempts, the answer stays ungraded and the next answer can proceed. A valid low-confidence verdict ends the job without awarding mastery.
+- **Teaching experiments** save the proposed tactic before testing. A worker can recover an interrupted evaluation after five minutes or retry a temporary provider failure after two minutes. It gets one retry and reuses any saved draft. Failed safety checks and inconclusive verdicts end the experiment. The teaching history endpoint shows the attempt count and next retry time.
+- **Review reminders** track the last deadline shown for each skill. Leaving one review overdue will not block reminders for other skills. The account limit still applies across all courses.
+
 ### Verify changes
 
-Run backend tests against a fresh, disposable PostgreSQL database with the standard `PGHOST`, `PGDATABASE`, `PGUSER` and `PGPASSWORD` variables set. The tests exercise background queues, so keep them separate from real courses. From `backend/`, with requirements installed and no live API key, run
+Run backend tests against a fresh, disposable PostgreSQL 17 database with the standard `PGHOST`, `PGDATABASE`, `PGUSER` and `PGPASSWORD` variables set. The tests exercise background queues, so keep them separate from real courses. From `backend/`, with requirements installed and no live API key, run
 
 ```sh
 python -c 'from app import store

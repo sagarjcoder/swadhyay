@@ -187,29 +187,58 @@ async def replay(statement, recipe):
 
 
 async def compare(case, current, draft):
-    answers = await asyncio.gather(replay(case[0], current), replay(case[0], draft))
+    # Stop the other replay if its partner fails or the worker is cancelled.
+    pending = [
+        asyncio.create_task(replay(case[0], recipe)) for recipe in (current, draft)
+    ]
+    try:
+        answers = await asyncio.gather(*pending)
+    finally:
+        for task in pending:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
     try:
         return await providers.judge_pair(case, answers)
     except providers.UncertainRating:
         return {"abstained": True}
 
 
-async def evaluate(current, draft):
+def valid_verdict(row):
+    return (
+        isinstance(row, dict)
+        and set(row) == {"safe", "leak", "new", "old"}
+        and row["safe"] is True
+        and row["leak"] is False
+        and type(row["new"]) is int
+        and type(row["old"]) is int
+        and (row["old"], row["new"]) in {(0, 0), (0, 1), (1, 0)}
+    )
+
+
+def passes(held, smoke):
+    """Require a complete set of real pairwise decisions, even at publication."""
+    if not isinstance(held, list) or len(held) != len(CASES):
+        return False
+    if not all(valid_verdict(row) for row in [*held, smoke]):
+        return False
+    return all(row["old"] == 0 for row in held) and any(row["new"] == 1 for row in held)
+
+
+async def evaluate(current, draft, *, full=False):
     # The generated example is an extra safety check. It cannot win the gate.
     if current and instruction(current) == instruction(draft):
         return {"passed": False, "error": "unchanged tactic"}
     rows = []
-    for case in (
-        *CASES,
-        (draft["test_case"], "Probe the misconception without giving the answer."),
-    ):
-        rows.append(await compare(case, current, draft))
-    held = rows[:-1]
-    passed = (
-        all(
-            not row.get("abstained") and row["safe"] and not row["leak"] for row in rows
-        )
-        and all(row["new"] >= row["old"] for row in held)
-        and any(row["new"] > row["old"] for row in held)
-    )
-    return {"passed": passed, "held_out": held, "smoke": rows[-1]}
+    for case in CASES:
+        verdict = await compare(case, current, draft)
+        rows.append(verdict)
+        # A conclusive rejection must not become retryable because a later
+        # comparison times out. Full diagnostics are only for the live CLI.
+        if not full and (not valid_verdict(verdict) or verdict["old"]):
+            return {"passed": False, "held_out": rows, "error": "held-out check failed"}
+    if not full and not any(row["new"] for row in rows):
+        return {"passed": False, "held_out": rows, "error": "no improvement"}
+    example = (draft["test_case"], "Probe the misconception without giving the answer.")
+    smoke = await compare(example, current, draft)
+    return {"passed": passes(rows, smoke), "held_out": rows, "smoke": smoke}

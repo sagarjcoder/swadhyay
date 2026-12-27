@@ -21,7 +21,7 @@ async def run():
         {"contrast": {"reviews": 3, "retained": 2, "assisted": 1}}
     )
     print("PASS constrained recipe", recipe, flush=True)
-    report = await tactics.evaluate(None, recipe)
+    report = await tactics.evaluate(None, recipe, full=True)
     print("Evaluation", report)
     assert len(report["held_out"]) == 3
     if report["passed"]:

@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS courses (
     recent uuid[] NOT NULL DEFAULT '{}'
 );
 ALTER TABLE courses ADD COLUMN IF NOT EXISTS assessment_lease timestamptz NOT NULL DEFAULT 'epoch';
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS assessment_turn text;
+ALTER TABLE courses ADD COLUMN IF NOT EXISTS assessment_attempts integer NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS pending_assessments ON courses(modified)
     WHERE state @? '$.turns[*] ? (@.assessment == "pending")';
 CREATE INDEX IF NOT EXISTS courses_owner ON courses(owner,modified DESC);
@@ -59,6 +61,16 @@ CREATE TABLE IF NOT EXISTS review_notices (
     course uuid REFERENCES courses ON DELETE SET NULL, skill text NOT NULL,
     due timestamptz NOT NULL, sent timestamptz NOT NULL
 );
+-- One remembered deadline per skill, independent of the current Home notice.
+CREATE TABLE IF NOT EXISTS reminded_skills (
+    course uuid REFERENCES courses ON DELETE CASCADE,
+    skill text NOT NULL, due timestamptz NOT NULL,
+    PRIMARY KEY(course,skill)
+);
+-- Preserve pre-upgrade notification history without overwriting newer deadlines.
+INSERT INTO reminded_skills(course,skill,due)
+    SELECT course,skill,due FROM review_notices WHERE course IS NOT NULL
+    ON CONFLICT(course,skill) DO NOTHING;
 CREATE TABLE IF NOT EXISTS teaching_versions (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     course uuid NOT NULL REFERENCES courses ON DELETE CASCADE, skill text NOT NULL,
@@ -67,6 +79,10 @@ CREATE TABLE IF NOT EXISTS teaching_versions (
     calls int NOT NULL DEFAULT 0, errors int NOT NULL DEFAULT 0, tokens bigint NOT NULL DEFAULT 0,
     latency_ms bigint NOT NULL DEFAULT 0, strikes int NOT NULL DEFAULT 0, reason text
 );
+ALTER TABLE teaching_versions ADD COLUMN IF NOT EXISTS attempt integer NOT NULL DEFAULT 1;
+ALTER TABLE teaching_versions ADD COLUMN IF NOT EXISTS lease_until timestamptz;
+CREATE INDEX IF NOT EXISTS teaching_recovery ON teaching_versions(lease_until)
+    WHERE status IN ('testing','retrying');
 CREATE UNIQUE INDEX IF NOT EXISTS active_tactic ON teaching_versions(course,skill)
     WHERE status='active';
 CREATE INDEX IF NOT EXISTS teaching_history ON teaching_versions(course,created DESC);
@@ -75,6 +91,7 @@ CREATE TABLE IF NOT EXISTS teaching_jobs (
     skill text NOT NULL, scheduled timestamptz NOT NULL,
     PRIMARY KEY(course,skill)
 );
+CREATE INDEX IF NOT EXISTS teaching_due ON teaching_jobs(scheduled);
 CREATE TABLE IF NOT EXISTS limits (
     bucket text PRIMARY KEY, count int NOT NULL, expires timestamptz NOT NULL
 );
@@ -173,11 +190,33 @@ def commit(user, event, state):
                 user["id"],
             ),
         ).fetchone()
-        # Only the winning revision changes account preferences. A retry or a
-        # conflict must never reapply an old preference from another course.
+        # A correction can replace the first pending answer. Keep a lease on
+        # an earlier answer if only the tail of the queue changed.
+        if row and (
+            event.action == "reset"
+            or (
+                event.action == "correct"
+                and assessment.first_pending(current["state"])
+                != assessment.first_pending(state)
+            )
+        ):
+            c.execute(
+                """UPDATE courses SET assessment_lease='epoch',
+                assessment_turn=NULL, assessment_attempts=0 WHERE id=%s""",
+                (event.course,),
+            )
         if row and event.action == "reset":
+            # Keep the account's 24-hour limit, but prevent startup from
+            # importing a retired deadline after the lesson is reset.
+            c.execute(
+                "UPDATE review_notices SET course=NULL WHERE owner=%s AND course=%s",
+                (user["id"], event.course),
+            )
+            c.execute("DELETE FROM reminded_skills WHERE course=%s", (event.course,))
             c.execute("DELETE FROM teaching_jobs WHERE course=%s", (event.course,))
             c.execute("DELETE FROM teaching_versions WHERE course=%s", (event.course,))
+        # Only the winning revision changes account preferences. A retry or a
+        # conflict must never reapply an old preference from another course.
         if row and patch:
             c.execute(
                 "UPDATE learners SET profile=profile || %s::jsonb WHERE id=%s",

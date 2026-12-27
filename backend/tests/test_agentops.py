@@ -34,7 +34,8 @@ RECIPE = dict(
     follow_up="justify",
     test_case="Gravity must disappear in orbit because astronauts float.",
 )
-WIN = dict(old=1, new=2, safe=True, leak=False)
+WIN = dict(old=0, new=1, safe=True, leak=False)
+PASS_REPORT = dict(passed=True, held_out=[WIN for _ in tactics.CASES], smoke=WIN)
 PROFILE = dict(
     name="Fixture",
     band="18+",
@@ -263,15 +264,17 @@ class GraphTests(IsolatedAsyncioTestCase):
 
     async def test_gate_blocks_ties_leaks_regressions_and_unsafe_drafts(self):
         for row in (
-            dict(WIN, old=2),
-            dict(WIN, old=2, new=1),
+            dict(WIN, new=0),
+            dict(WIN, old=1, new=0),
             dict(WIN, safe=False),
             dict(WIN, leak=True),
         ):
             with patch.object(tactics, "compare", AsyncMock(return_value=row)):
                 self.assertFalse((await tactics.evaluate(None, RECIPE))["passed"])
         with patch.object(
-            tactics, "compare", AsyncMock(side_effect=[WIN, WIN, dict(WIN, new=0), WIN])
+            tactics,
+            "compare",
+            AsyncMock(side_effect=[WIN, WIN, dict(WIN, old=1, new=0), WIN]),
         ):
             self.assertFalse((await tactics.evaluate(None, RECIPE))["passed"])
 
@@ -355,7 +358,7 @@ class GraphTests(IsolatedAsyncioTestCase):
 
 
 @skipUnless(os.environ.get("PGHOST"), "Requires isolated Postgres")
-class OperationsTests(IsolatedAsyncioTestCase):
+class CourseFixture(IsolatedAsyncioTestCase):
     def setUp(self):
         self.state = history()
         with store.db() as c:
@@ -400,9 +403,13 @@ class OperationsTests(IsolatedAsyncioTestCase):
     def release(self):
         self.enqueue()
         job = agentops.claim()
-        agentops.finish(job, RECIPE, {"passed": True})
+        candidate = dict(RECIPE, probe="predict") if job["prior"] else RECIPE
+        self.assertTrue(agentops.save_draft(job, candidate))
+        self.assertTrue(agentops.finish(job, candidate, PASS_REPORT))
         return job["id"]
 
+
+class OperationsTests(CourseFixture):
     def test_worker_writes_trace_and_schedules_once(self):
         self.state = course()
         for i in range(3):
@@ -431,7 +438,9 @@ class OperationsTests(IsolatedAsyncioTestCase):
         self.assertEqual(sum(bool(c) for c in claims), 1)
         self.state["turns"].pop()
         self.save()
-        agentops.finish(next(c for c in claims if c), RECIPE, {"passed": True})
+        job = next(c for c in claims if c)
+        self.assertTrue(agentops.save_draft(job, RECIPE))
+        agentops.finish(job, RECIPE, PASS_REPORT)
         self.assertIsNone(self.current())
 
     async def test_job_to_graph_then_rollback(self):
@@ -606,6 +615,7 @@ class OperationsTests(IsolatedAsyncioTestCase):
     async def test_retry_on_new_outcomes_with_no_holdout_feedback(self):
         self.enqueue()
         job = agentops.claim()
+        self.assertTrue(agentops.save_draft(job, RECIPE))
         agentops.finish(job, RECIPE, {"passed": False, "held_out": [WIN]})
         self.enqueue()
         self.assertIsNone(agentops.claim())

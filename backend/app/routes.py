@@ -465,7 +465,8 @@ def teaching_history(course: UUID, user: User):
         ).fetchone():
             raise HTTPException(404, "Lesson not found")
         return c.execute(
-            """SELECT id,skill,created,status,prior,reason,report,evidence,
+            """SELECT id,skill,created,status,prior,reason,report,evidence,attempt,
+                CASE WHEN status='retrying' THEN lease_until END AS retry_at,
                 recipe-'test_case' AS tactic,calls,errors,tokens,latency_ms
             FROM teaching_versions WHERE course=%s
             ORDER BY id DESC LIMIT 50""",
