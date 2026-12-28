@@ -14,6 +14,8 @@ import {
   Zap,
 } from "lucide-react";
 import { api, ApiError, type Lesson, type Turn } from "./api";
+import { Basis, Confidence } from "./insights";
+import type { Rating } from "./api";
 import { Composer } from "./composer";
 import { Oops, useWide } from "./frame";
 import { Collision } from "./illustration";
@@ -83,6 +85,7 @@ export function Classroom({
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState(initialDraft);
   const [calling, setCalling] = useState(false);
+  const [rating, rate] = useState<Rating>();
   const [edit, setEdit] = useState(false);
   const beforeEdit = useRef("");
   const [panel, setPanel] = useState(false);
@@ -149,6 +152,8 @@ export function Classroom({
       revision: l.revision,
       action,
       request_id: crypto.randomUUID(),
+      self_rating:
+        typed && data.choice === undefined && !l.simulated ? rating : undefined,
       ...data,
     };
     if (typed) {
@@ -169,6 +174,7 @@ export function Classroom({
         next = await api<Lesson>("turns", body);
       }
       set(next);
+      rate(undefined);
       if (action === "correct") {
         const prior = beforeEdit.current;
         setDraft((current) => [prior, current].filter(Boolean).join(" "));
@@ -188,6 +194,7 @@ export function Classroom({
         const fresh = await api<Lesson>("courses/" + l.id).catch(() => null);
         if (fresh) {
           set(fresh);
+          rate(undefined);
           // A correction must never target another tab's most recent answer.
           setEdit(false);
         }
@@ -327,12 +334,7 @@ export function Classroom({
     const editable =
       turn.id === last?.id && l.editable && !l.ended && !busy && !edit;
     return (
-      <li
-        key={turn.id}
-        id={"turn-" + turn.id}
-        className="turn"
-        tabIndex={-1}
-      >
+      <li key={turn.id} id={"turn-" + turn.id} className="turn" tabIndex={-1}>
         <Say>{turn.question}</Say>
         <Cites list={turn.citations} />
         <div className="bubble">{turn.text}</div>
@@ -353,6 +355,7 @@ export function Classroom({
                   follow.current = true;
                   beforeEdit.current = draft;
                   setDraft(turn.text);
+                  rate(turn.self_rating);
                   setEdit(true);
                   input.current?.focus();
                 }}
@@ -446,6 +449,7 @@ export function Classroom({
         </button>
         {why && (
           <div className="why">
+            <Basis l={l} />
             <p>
               {l.simulated
                 ? reasons(t).simulation
@@ -528,6 +532,7 @@ export function Classroom({
               setBusy(false);
               setPending("");
               if (next) set(next);
+              rate(undefined);
               if (remaining)
                 setDraft((previous) =>
                   [previous, remaining].filter(Boolean).join(" "),
@@ -587,7 +592,9 @@ export function Classroom({
                 </>
               ) : (
                 <>
-                  <ol>{(correcting ? l.turns.slice(0, -1) : l.turns).map(row)}</ol>
+                  <ol>
+                    {(correcting ? l.turns.slice(0, -1) : l.turns).map(row)}
+                  </ol>
                   {pending || correcting ? (
                     <div
                       id={correcting ? "turn-" + correcting.id : undefined}
@@ -695,6 +702,17 @@ export function Classroom({
                     </div>
                   )
                 )}
+                {!welcome &&
+                  !l.simulated &&
+                  !voiceConsent &&
+                  (edit || !l.support) && (
+                    <Confidence
+                      t={t}
+                      value={rating}
+                      change={rate}
+                      disabled={busy}
+                    />
+                  )}
                 <Composer
                   inLesson
                   lang={l.language}
@@ -744,13 +762,16 @@ export function Classroom({
                 >
                   {edit && !busy && (
                     <div className="editing">
-                      <span>{t("Edit answer", "जवाब सुधारें", "Jawab sudhaarein")}</span>
+                      <span>
+                        {t("Edit answer", "जवाब सुधारें", "Jawab sudhaarein")}
+                      </span>
                       <button
                         type="button"
                         className="text brand"
                         onClick={() => {
                           setDraft(beforeEdit.current);
                           beforeEdit.current = "";
+                          rate(undefined);
                           setEdit(false);
                         }}
                       >

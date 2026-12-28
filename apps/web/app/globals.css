@@ -691,6 +691,32 @@ mark { background: var(--mark); color: inherit; border-radius: 4px; box-shadow: 
 .answer .mid { color: var(--warn); }
 .skill :is(b, small), .answer small, .block h3, .found b { min-width: 0; overflow-wrap: anywhere; }   /* One very long word */
 .turn:focus { outline: none; }
+
+/* The optional self-rating sits beside the lesson tools where space permits. */
+.certainty { display: inline-flex; align-items: center; gap: 5px; font-size: 15px; color: var(--soft); max-width: 100%; }
+.certainty select { background: transparent; border: none; color: inherit; font: inherit; min-height: 40px; cursor: pointer; }
+.certainty.chosen { font-weight: 600; color: var(--brand); }
+.dock .certainty { margin-top: 0; }
+.dock .certainty + .composer { margin-top: 4px; }
+.call .certainty { color: #c6e8da; align-self: center; }
+.call .certainty.chosen { color: white; }
+@container app (min-width: 620px) {
+  .dock:has(> .chips + .certainty) { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+  .dock:has(> .chips + .certainty) > :not(.certainty, .chips) { grid-column: 1 / -1; }
+}
+.question-basis { padding: 10px 12px; border-inline-start: 3px solid var(--brand); background: var(--tint); color: var(--brand); border-radius: 0 10px 10px 0; }
+.evolution-body { display: grid; gap: 14px; font-size: 15px; overflow-wrap: anywhere; }
+.evolution-body section + section { padding-top: 12px; border-top: 1px solid var(--line); }
+.evolution-title, .evidence-rate { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.evolution-body h4 { margin: 12px 0 6px; font-weight: 600; }
+.evolution-title b, .evidence-rate b { flex: none; font-variant-numeric: tabular-nums; }
+.evidence-rate { flex-wrap: wrap; margin-block: 10px; }
+.rate-track { flex-basis: 100%; height: 5px; border-radius: 4px; background: var(--petal); overflow: hidden; }
+.rate-track > span { display: block; height: 100%; background: var(--brand); border-radius: inherit; }
+.idea { padding: 12px; margin-top: 8px; background: var(--tint); border-radius: 12px; }
+.idea .text { margin-top: 6px; }
+.release-row { border-inline-start: 2px solid var(--petal); padding-inline-start: 12px; margin-bottom: 12px; }
+
 .turn:focus .bubble { box-shadow: 0 0 0 2px var(--brand); }
 @media (hover: hover) { button.answer:hover { background: var(--fill); } }
 

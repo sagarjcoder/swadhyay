@@ -71,6 +71,14 @@ Specialists and experiments run for adult accounts outside placement, simulation
 
 The signed-in course owner can inspect the latest 50 releases and rejections with `GET /v1/courses/{course}/teaching` and revert an active version with `POST /v1/courses/{course}/teaching/{version}/rollback`. Use the same session and `x-swadhyay: 1` header as other lesson requests.
 
+### What learners can see
+
+Open **Learning map → How your tutor adapts** for the selected skill. The map shows self-rated accuracy, possible misconceptions, recent delayed reviews by question type and example style, and up to 50 teaching experiments. Passing a synthetic evaluation and passing a later review are separate results. The same review can appear in several breakdowns. Counts use the retained turn history, so a missing count means there is no linked evidence in that window.
+
+- **How sure?** is optional for typed or spoken answers. The grader never sees the self-rating. The tutor can use a previous confidence mismatch to select a follow-up after the worker returns a grade. Only graded, unassisted responses count toward calibration.
+- **Why this question?** shows earlier evidence available when the tutor issued a verified follow-up. Its question type must match an excerpt in the reply. A late grade updates the map without changing the original explanation.
+- **Ideas to revisit** keeps up to three recent claims per skill in the course. For adult learners outside uploaded-material and simulated lessons, the worker can make one additional billable Sarvam 105B call after a high-confidence, unassisted Prism grade. It checks wrong answers for an explicit misconception and compares subsequent answers with saved excerpts. A model match is tentative. A correction requires independent reasoning, and revalidation requires a fresh delayed check at least a day later. **Forget this inference** removes the inference while keeping the original transcript and grades. Resetting the course clears this memory.
+
 ### Worker recovery
 
 Workers use PostgreSQL to reserve jobs for a limited time. If a worker stops, another can take over after the reservation expires. Late results from the first worker cannot overwrite the replacement's work. Retries can incur additional Sarvam charges.

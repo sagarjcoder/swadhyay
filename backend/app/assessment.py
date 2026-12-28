@@ -6,16 +6,16 @@ from datetime import datetime
 
 from psycopg.types.json import Jsonb
 
-from . import agentops, curriculum, harness, providers, store
+from . import agentops, curriculum, harness, insights, providers, store
 
 log = logging.getLogger(__name__)
 
 
-def apply(s, turn_id, result, confidence, engine, fresh=None):
+def apply(s, turn_id, result, confidence, engine, fresh=None, finding=None):
     """Only touch the evidence fields. Preserve replies, focus, language and revision."""
     for snapshot in ("undo", "paused"):
         if s.get(snapshot):
-            apply(s[snapshot], turn_id, result, confidence, engine, fresh)
+            apply(s[snapshot], turn_id, result, confidence, engine, fresh, finding)
     for t in s["turns"]:
         if t["id"] != turn_id or t.get("assessment") != "pending":
             continue
@@ -31,6 +31,7 @@ def apply(s, turn_id, result, confidence, engine, fresh=None):
             simulated=t["simulated"],
         )
         harness.record(evidence, t, datetime.fromisoformat(t["at"]))
+        insights.remember(evidence, t, finding)
         if s["skill"] == t["skill"]:
             s["misses"] = s["stats"][t["skill"]].get("misses", 0)
         for check in s.get("placement", []):
@@ -52,6 +53,7 @@ def merge(s, latest):
                 t.get("confidence"),
                 t["assessment"],
                 t.get("fresh_task"),
+                t.get("_finding"),
             )
 
 
@@ -108,7 +110,7 @@ def checked_grade(result):
     return result
 
 
-def complete(job, turn_id, result):
+def complete(job, turn_id, result, finding=None):
     """Publish only the exact answer this worker claimed, in submission order."""
     with store.db() as c:
         row = c.execute(
@@ -168,7 +170,7 @@ def complete(job, turn_id, result):
             )
             return False
 
-        if apply(state, turn_id, *result):
+        if apply(state, turn_id, *result, finding=finding):
             try:
                 with c.transaction():
                     agentops.reviewed(c, job["id"], state, current)
@@ -255,7 +257,8 @@ async def run_once():
                 result = await evaluate(state, turn)
         except Exception as exc:
             log.warning("Assessment unavailable (%s)", type(exc).__name__)
-    await asyncio.to_thread(complete, job, turn["id"], result)
+    finding = await insights.compare(state, turn, checked_grade(result))
+    await asyncio.to_thread(complete, job, turn["id"], result, finding)
     return True
 
 

@@ -50,7 +50,12 @@ async function forward(req: NextRequest) {
   const api = process.env.API_BASE_URL || "http://127.0.0.1:8000";
   const session = req.cookies.get("swadhyay_session")?.value || "";
   headersIn.set("cookie", "swadhyay_session=" + session);
-  const response = await fetch(api + path, {
+  const target = new URL(api + path);
+  if (method === "GET" && path.endsWith("/teaching")) {
+    const skill = req.nextUrl.searchParams.get("skill");
+    if (skill !== null) target.searchParams.set("skill", skill);
+  }
+  const response = await fetch(target, {
     method,
     body,
     cache: "no-store",

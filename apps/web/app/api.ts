@@ -75,7 +75,33 @@ export type Account = {
   ai: boolean;
   reminder?: Reminder | null;
 };
+export type Rating = "low" | "medium" | "high";
+export type Outcomes = Record<string, { reviews: number; retained: number }>;
+export type LearningInsights = {
+  basis: null | {
+    move: string;
+    reviews: number;
+    retained: number;
+    version: number | null;
+    rating?: Rating;
+    outcome?: string;
+    status?: string;
+    idea_id?: string | null;
+  };
+  versions: Outcomes;
+  calibration: Partial<Record<Rating, { correct: number; total: number }>>;
+  ideas: {
+    id: string;
+    claim: string;
+    latest: string;
+    status: string;
+    seen: number;
+    updated: string;
+  }[];
+  outcomes: { questions: Outcomes; strategies: Outcomes };
+};
 export type Turn = {
+  self_rating?: Rating;
   id: string;
   language?: Lang;
   question: string;
@@ -98,6 +124,7 @@ export type Turn = {
   citations?: Citation[];
 };
 export type Lesson = Course & {
+  insights?: LearningInsights;
   agent?: boolean;
   explored?: number;
   purpose?: string;

@@ -1,3 +1,4 @@
+import { Evolution } from "./insights";
 import { useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -352,6 +353,12 @@ export function LearningMap({
               : reasons(t)[l.support] || l.purpose || reasons(t)[l.reason]}
           </p>
         </section>
+        <Evolution
+          key={l.id + "/" + l.skill}
+          l={l}
+          busy={busy}
+          dismiss={(idea_id) => void act("dismiss_idea", { idea_id })}
+        />
         <RecentAnswers l={l} find={find} date={date} />
         <details className="block">
           <summary>

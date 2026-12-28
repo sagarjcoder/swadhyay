@@ -81,7 +81,7 @@ def traces(state, skill):
     ]
 
 
-def distil(state, skill):
+def outcomes(state, skill):
     # These are two views of the same outcomes. A single successful review
     # cannot meet the threshold by contributing to both views.
     strategies, questions = {}, {}
@@ -95,17 +95,21 @@ def distil(state, skill):
             bucket["assisted"] += int(sample["assisted"])
             bucket["retained"] += int(sample["retained"])
             bucket[sample["result"]] += 1
+    return {
+        "strategies": {k: dict(v) for k, v in strategies.items()},
+        "questions": {k: dict(v) for k, v in questions.items()},
+    }
+
+
+def distil(state, skill):
+    counts = outcomes(state, skill)
     if not any(
-        row["retained"] >= 2
-        for counts in (strategies, questions)
-        for row in counts.values()
+        row["retained"] >= 2 for group in counts.values() for row in group.values()
     ):
         return None
-    evidence = {name: dict(row) for name, row in strategies.items()}
-    if questions:
-        evidence["by_question_type"] = {
-            name: dict(row) for name, row in questions.items()
-        }
+    evidence = counts["strategies"]
+    if counts["questions"]:
+        evidence["by_question_type"] = counts["questions"]
     return evidence
 
 

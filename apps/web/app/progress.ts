@@ -23,6 +23,7 @@ export function mergeGrades(current: Lesson, incoming: Lesson): Lesson {
   return {
     ...current,
     stats: incoming.stats,
+    insights: incoming.insights,
     turns: incoming.turns,
     placement: incoming.placement,
     pending_count: incoming.pending_count,

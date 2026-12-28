@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import coaching, controls, curriculum, providers, tactics
+from . import coaching, controls, curriculum, insights, providers, tactics
 from .languages import LESSON_TEXT, Language
 from .lessons import CASES, CORRECT, choices, tr
 
@@ -35,9 +35,12 @@ class Event(BaseModel):
         "focus",
         "forget",
         "clear_preferences",
+        "dismiss_idea",
         "next",
     ]
     text: str = Field(default="", max_length=1200)
+    idea_id: UUID | None = None
+    self_rating: Literal["low", "medium", "high"] | None = None
     choice: int | None = Field(default=None, ge=0, le=2)
     language: Language | None = None
     approach: Literal["auto", "example", "numbers", "contrast", "formula"] | None = None
@@ -243,7 +246,7 @@ def public_stats(stats):
         row = {
             k: v
             for k, v in record.items()
-            if k not in ("recent_tasks", "needs_example", "example_shown")
+            if k not in ("recent_tasks", "needs_example", "example_shown", "ideas")
         }
         for field in ("proof", "last"):
             if row.get(field):
@@ -280,7 +283,11 @@ def view(s, style=None):
     result.update(
         opening=opening(s) if s["phase"] == "welcome" and not s.get("agent") else None,
         question=s["question"] or base_question(s),
-        turns=[{k: v for k, v in t.items() if k != "task"} for t in s["turns"][-16:]],
+        turns=[
+            {k: v for k, v in t.items() if k not in ("task", "_finding")}
+            for t in s["turns"][-16:]
+        ],
+        insights=insights.summary(s),
         stats=public_stats(s["stats"]),
         pending_count=sum(t.get("assessment") == "pending" for t in s["turns"]),
         scenario=CASES[s["case"]] if s["kind"] == "physics" else "topic",
@@ -634,6 +641,10 @@ async def step(s, e, now=None, *, style=None, profile=None):
     now = now or datetime.now(timezone.utc)
     if s["phase"] == "welcome" and s["placing"]:
         s.setdefault("diagnostic", True)
+    if e.action == "dismiss_idea":
+        if not e.idea_id or not insights.dismiss(s, s["skill"], str(e.idea_id)):
+            raise ValueError("Unknown claim")
+        return s
     if e.action == "clear_preferences":
         s.update(style_change={}, preferences_change=[])
         s.pop("notice", None)
@@ -664,6 +675,7 @@ async def step(s, e, now=None, *, style=None, profile=None):
         )
         s.pop("quick", None)
         tutor.present(s, decision, e.action, keep_help=True)
+        insights.capture(s, insights.guidance(s))
         return s
     original = s
     s = await local_step(s, e, now, style=style)
@@ -693,6 +705,7 @@ async def step(s, e, now=None, *, style=None, profile=None):
                 tutor.context(s, profile or {}, e.action, "", e.channel, s["language"])
             )
             tutor.present(s, d, e.action, keep_help=True)
+            insights.capture(s, insights.guidance(s))
     return s
 
 
@@ -1056,6 +1069,13 @@ async def local_step(s, e, now=None, *, style=None):
         simulated=s["simulated"],
         assessment=engine,
     )
+    if (
+        e.self_rating
+        and result in insights.SCORED
+        and not s["simulated"]
+        and e.choice is None
+    ):
+        turn["self_rating"] = e.self_rating
     if style:
         turn["reply_style"] = style
     s.pop("quick", None)

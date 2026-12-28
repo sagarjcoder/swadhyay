@@ -14,6 +14,17 @@ import {
   shouldResume,
 } from "../app/progress.ts";
 
+test("late grades refresh the map only for the same course and revision", () => {
+  const current = {id:"lesson",revision:3,question:"Try another case"};
+  const insights = {calibration:{high:{correct:0,total:1}}};
+  const update = {...current, question:"Late reply", insights};
+  const merged = mergeGrades(current,update);
+  assert.deepEqual(merged.insights, insights);
+  assert.equal(merged.question, current.question);
+  assert.equal(mergeGrades(current,{...update, revision:2}), current);
+  assert.equal(mergeGrades(current,{...update, id:"another"}), current);
+});
+
 const at = "2024-12-20T10:00:00Z";
 const turn = {
   id: "a",

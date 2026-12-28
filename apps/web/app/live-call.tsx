@@ -1,3 +1,5 @@
+import { Confidence } from "./insights";
+import type { Rating } from "./api";
 import { languages, spokenLanguages } from "./languages";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -109,6 +111,7 @@ export function LiveCall({
   const orb = useRef<HTMLButtonElement>(null);
   const began = useRef<number | null>(null);
   const [preference, setPreference] = useState<Lang>(language);
+  const [rating, rate] = useState<Rating>();
   const pinned = useRef(false);
   const lang = lesson?.language ?? preference;
   const t = (en: string, hi: string, mix?: string) => words(lang, en, hi, mix);
@@ -244,6 +247,7 @@ export function LiveCall({
         request_id: crypto.randomUUID(),
       });
       save(changed);
+      rate(undefined);
       if (
         voice.connected &&
         gen === voice.generation.current &&
@@ -296,6 +300,7 @@ export function LiveCall({
         channel: "voice",
         language: replyLanguage,
         action: "answer",
+        self_rating: rating,
         text,
       };
       let next: Lesson;
@@ -306,6 +311,7 @@ export function LiveCall({
         next = await api<Lesson>("turns", event);
       }
       save(next);
+      rate(undefined);
       if (next.ended) {
         hangUp();
         return;
@@ -322,6 +328,7 @@ export function LiveCall({
           () => null,
         );
         if (fresh) save(fresh);
+        rate(undefined);
         if (fresh?.ended) hangUp();
       }
       setError(
@@ -499,7 +506,10 @@ export function LiveCall({
                 </p>
                 {started && !stopped && (stage || waiting) && (
                   <p className="fine">
-                    {[stage, waiting && t("Checking in the background", "जाँच जारी है")]
+                    {[
+                      stage,
+                      waiting && t("Checking in the background", "जाँच जारी है"),
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
@@ -530,7 +540,9 @@ export function LiveCall({
                     )}
                     {captions ? (
                       <div
-                        className={"captions" + (reply.length > 180 ? " long" : "")}
+                        className={
+                          "captions" + (reply.length > 180 ? " long" : "")
+                        }
                         ref={captionBox}
                       >
                         {heard && (
@@ -543,7 +555,9 @@ export function LiveCall({
                             <p className="cap" aria-live="polite">
                               {reply}
                             </p>
-                            {lesson?.material && <Cites list={lesson.citations} />}
+                            {lesson?.material && (
+                              <Cites list={lesson.citations} />
+                            )}
                           </>
                         )}
                       </div>
@@ -557,6 +571,19 @@ export function LiveCall({
               </>
             )}
           </section>
+          {started &&
+            !stopped &&
+            lesson &&
+            lesson.phase !== "welcome" &&
+            !lesson.simulated &&
+            !lesson.support && (
+              <Confidence
+                t={t}
+                value={rating}
+                change={rate}
+                disabled={busy || closing}
+              />
+            )}
           {started && !stopped && draft && (
             <form
               className="overlap"

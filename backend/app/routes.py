@@ -458,7 +458,7 @@ def lesson(course: UUID, user: User):
 
 
 @router.get("/courses/{course}/teaching")
-def teaching_history(course: UUID, user: User):
+def teaching_history(course: UUID, user: User, skill: harness.Skill | None = None):
     with db() as c:
         if not c.execute(
             "SELECT 1 FROM courses WHERE id=%s AND owner=%s", (course, user["id"])
@@ -468,9 +468,9 @@ def teaching_history(course: UUID, user: User):
             """SELECT id,skill,created,status,prior,reason,report,evidence,attempt,
                 CASE WHEN status='retrying' THEN lease_until END AS retry_at,
                 recipe-'test_case' AS tactic,calls,errors,tokens,latency_ms
-            FROM teaching_versions WHERE course=%s
-            ORDER BY id DESC LIMIT 50""",
-            (course,),
+            FROM teaching_versions WHERE course=%s AND (%s::text IS NULL OR skill=%s)
+                ORDER BY id DESC LIMIT 50""",
+            (course, skill, skill),
         ).fetchall()
 
 
@@ -508,6 +508,7 @@ async def turn(event: harness.Event, user: User):
         if not providers.client and event.action not in {
             "end",
             "clear_preferences",
+            "dismiss_idea",
             "forget",
             "finish_review",
         }:
