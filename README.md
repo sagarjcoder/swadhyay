@@ -44,6 +44,20 @@ You can also upload a PDF, PNG or JPEG, choose the pages you’re studying and a
 
 Type or talk in Bengali, English, Gujarati, Hindi, Hinglish, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil or Telugu. Assamese is available in text. You can switch languages mid-lesson without losing your place.
 
+## How the agent harness works
+
+When you explain why a boat floats, what makes the tutor ask about a coin? The agent harness is the Python code that connects your conversation to what you’ve already practised.
+
+![Swadhyay agent harness showing how a lesson moves from a spoken or typed answer through tutoring, assessment, delayed review and testing new teaching strategies.](assets/agent-harness.png)
+
+[Open the full-size PNG](assets/agent-harness.png?raw=true) · [Download the editable Excalidraw file](assets/agent-harness.excalidraw?raw=true)
+
+1. **Choose a follow-up.** Sarvam 105B uses the conversation and your course history. When you teach a concept back, two specialist agents can help. One looks for a gap in your explanation and the other suggests a counterexample.
+2. **Check the reasoning.** Sarvam Prism assesses your answer in the background. Swadhyay records which ideas you explained independently, where you used a hint and what to revisit.
+3. **Test what helped.** If you solve new problems without hints on later visits, Swadhyay can use that evidence to propose a new way to ask follow-up questions. It tests the proposal against the current approach on the same examples. A change must pass quality and safety checks, and Swadhyay can roll it back if results get worse.
+
+These changes apply to a skill in your course. The underlying Sarvam models stay the same.
+
 ## Run locally
 
 You’ll need Docker with Compose and a [Sarvam API key](https://docs.sarvam.ai/api/getting-started/quickstart). Model and voice calls can incur charges.
