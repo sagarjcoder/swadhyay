@@ -19,6 +19,7 @@ import { ApiError, type Lang, type Material } from "./api";
 import { Menu, Oops, Portal, useMedia, useTrap } from "./frame";
 import { fill, translator } from "./labels";
 import { languageCodes, languages } from "./languages";
+import { uploadBytes, uploadMiB } from "./upload-limit";
 import { FileIcon } from "./library";
 import {
   countPages,
@@ -56,7 +57,7 @@ const EMPTY: Draft = {
 /** The server checks the type and the size again. */
 function check(file: File) {
   if (!KINDS[file.type]?.test(file.name) || !file.size) return 415;
-  return file.size > 10 * 1024 * 1024 ? 413 : null;
+  return file.size > uploadBytes ? 413 : null;
 }
 
 /** Opens the file picker of the operating system, or the camera on a phone. */
@@ -300,11 +301,11 @@ export function Upload({ lang, up }: { lang: Lang; up: Uploads }) {
               )}
             </div>
             <small>
-              {t(
-                "One PDF, PNG or JPEG, up to 10 MB and 20 pages",
-                "एक PDF, PNG या JPEG, 10 MB और 20 पेज तक",
-                "Ek PDF, PNG ya JPEG, 10 MB aur 20 pages tak",
-              )}
+              {fill(t(
+                "One PDF, PNG or JPEG, up to {limit} MB and 20 pages",
+                "एक PDF, PNG या JPEG, {limit} MB और 20 पेज तक",
+                "Ek PDF, PNG ya JPEG, {limit} MB aur 20 pages tak",
+              ), { limit: uploadMiB })}
             </small>
           </div>
         )}

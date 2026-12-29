@@ -1,0 +1,87 @@
+name: swadhyay-vps
+
+x-app: &app
+  image: swadhyay-backend:${RELEASE_TAG:-local}
+  restart: unless-stopped
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  networks: [edge, data]
+  environment: &app-env
+    PGHOST: db
+    PGDATABASE: swadhyay
+    PGUSER: swadhyay_app
+    PGPASSWORD: ${APP_DB_PASSWORD:?Generate a separate application password}
+    ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set the exact HTTPS frontend origin}
+    SECURE_COOKIE: "true"
+    SARVAM_API_KEY: ${SARVAM_API_KEY:?Set the Sarvam API key}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    networks: [data]
+    environment:
+      POSTGRES_DB: swadhyay
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate a database admin password}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Generate a separate application password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/init.sql:/docker-entrypoint-initdb.d/10-app.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "swadhyay"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  api:
+    <<: *app
+    build: .
+    environment:
+      <<: *app-env
+      SMTP_HOST: ${SMTP_HOST:?Set a STARTTLS mail relay}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_FROM: ${SMTP_FROM:?Set a verified sender}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/v1/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  voice:
+    <<: *app
+    command: ["uvicorn", "app.voice:app", "--host", "0.0.0.0", "--port", "8001", "--ws-max-size", "32768"]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8001/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?Set the Cloudflare tunnel token}
+    restart: unless-stopped
+    networks: [edge]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      api:
+        condition: service_healthy
+
+networks:
+  edge:
+  data:
+    internal: true
+
+volumes:
+  postgres_data:

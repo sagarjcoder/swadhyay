@@ -8,6 +8,10 @@ Sarvam 105B leads the conversation. A Python harness with a LangChain agent give
 
 Text lessons are available in Assamese, Bengali, English, Gujarati, Hindi, Hinglish, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, and Telugu. Live calls use Saaras for speech recognition and Bulbul for spoken replies. Assamese is text-only.
 
+## Deploy on Vercel and a VPS
+
+Follow the [deployment guide](DEPLOY.md) for the private Docker network, Cloudflare Tunnel, Vercel settings, health checks and backups.
+
 ## Run locally
 
 ### 1. Get Docker and the code

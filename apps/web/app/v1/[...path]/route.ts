@@ -1,4 +1,8 @@
 import { NextRequest } from "next/server";
+import { apiRequest } from "../../api-server";
+import { uploadBytes, uploadMiB } from "../../upload-limit";
+
+export const maxDuration = 120;
 
 async function forward(req: NextRequest) {
   const method = req.method;
@@ -27,9 +31,9 @@ async function forward(req: NextRequest) {
         { detail: "A file with a known length is required." },
         { status: 411 },
       );
-    if (size > 10 * 1024 * 1024)
+    if (size > uploadBytes)
       return Response.json(
-        { detail: "Choose a file up to 10 MiB." },
+        { detail: `Choose a file up to ${uploadMiB} MiB.` },
         { status: 413 },
       );
     for (const key of [
@@ -47,22 +51,26 @@ async function forward(req: NextRequest) {
     body = await req.text();
     if (body.length > 8000) return new Response(null, { status: 413 });
   }
-  const api = process.env.API_BASE_URL || "http://127.0.0.1:8000";
   const session = req.cookies.get("swadhyay_session")?.value || "";
   headersIn.set("cookie", "swadhyay_session=" + session);
-  const target = new URL(api + path);
+  const query = new URLSearchParams();
   if (method === "GET" && path.endsWith("/teaching")) {
     const skill = req.nextUrl.searchParams.get("skill");
-    if (skill !== null) target.searchParams.set("skill", skill);
+    if (skill !== null) query.set("skill", skill);
   }
-  const response = await fetch(target, {
+  const endpoint = query.size ? path + "?" + query.toString() : path;
+  const response = await apiRequest(endpoint, {
     method,
     body,
     cache: "no-store",
-    redirect: "error",
     headers: headersIn,
     signal: AbortSignal.timeout(path === "/v1/courses" ? 100000 : 55000),
-  });
+  }).catch(() => null);
+  if (!response || !response.headers.get("content-type")?.includes("application/json"))
+    return Response.json(
+      { detail: "Service temporarily unavailable." },
+      { status: 502, headers: { "Cache-Control": "no-store" } },
+    );
   const headers = new Headers({
     "Content-Type": "application/json",
     "Cache-Control": "private, no-store",
@@ -81,7 +89,9 @@ async function forward(req: NextRequest) {
       { headers },
     );
   }
-  const cookie = response.headers.get("set-cookie");
+  const cookie = response.headers
+    .getSetCookie()
+    .find((value) => value.startsWith("swadhyay_session="));
   if (cookie) headers.set("set-cookie", cookie);
   if (path.endsWith("/voice") && response.ok)
     return Response.json(

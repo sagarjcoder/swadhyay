@@ -9,6 +9,7 @@ import {
   type MaterialRef,
 } from "./api";
 import { fill, type Translator } from "./labels";
+import { uploadMiB } from "./upload-limit";
 import { languages } from "./languages";
 
 /** The pages to study. Undefined means the whole file. */
@@ -342,11 +343,11 @@ export function uploadError(t: Translator, status: number) {
       "आपकी लाइब्रेरी भर गई है। एक फ़ाइल हटाकर फिर कोशिश करें।",
       "Aapki library bhar gayi hai. Ek file hatakar phir try karein.",
     ),
-    413: t(
-      "This file is larger than 10 MB. Choose a smaller one, or export only the pages you need.",
-      "यह फ़ाइल 10 MB से बड़ी है। छोटी फ़ाइल चुनें या केवल ज़रूरी पेज निकालें।",
-      "Yeh file 10 MB se badi hai. Chhoti file chunein ya sirf zaroori pages export karein.",
-    ),
+    413: fill(t(
+      "This file is larger than {limit} MB. Choose a smaller one, or export only the pages you need.",
+      "यह फ़ाइल {limit} MB से बड़ी है। छोटी फ़ाइल चुनें या केवल ज़रूरी पेज निकालें।",
+      "Yeh file {limit} MB se badi hai. Chhoti file chunein ya sirf zaroori pages export karein.",
+    ), { limit: uploadMiB }),
     415: t(
       "This file type is not supported. Choose a PDF, PNG or JPEG.",
       "यह फ़ाइल प्रकार नहीं चलता। PDF, PNG या JPEG चुनें।",

@@ -1,8 +1,9 @@
 "use server";
 
+import { apiRequest } from "./api-server";
+
 export async function getQuestion(language: "en" | "hi", answer: string) {
-  const api = process.env.API_BASE_URL || "http://127.0.0.1:8000";
-  const response = await fetch(api + "/v1/lessons/forces/prediction", {
+  const response = await apiRequest("/v1/lessons/forces/prediction", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ language, answer }),
