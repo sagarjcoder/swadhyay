@@ -1,10 +1,11 @@
 import type { NextConfig } from "next";
 
 if (process.env.VERCEL_ENV === "production") {
-  for (const key of ["API_BASE_URL", "ALLOWED_ORIGINS", "VOICE_PUBLIC_URL",
-    "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET"]) {
+  for (const key of ["API_BASE_URL", "ALLOWED_ORIGINS", "VOICE_PUBLIC_URL"]) {
     if (!process.env[key]?.trim()) throw new Error(`Missing ${key} in Vercel Production`);
   }
+  if (!/^[a-f0-9]{64}$/.test(process.env.API_SHARED_SECRET ?? ""))
+    throw new Error("Set API_SHARED_SECRET to the 64 lowercase hex characters from the VPS");
   for (const origin of [process.env.API_BASE_URL!, ...process.env.ALLOWED_ORIGINS!.split(",")]) {
     const url = new URL(origin);
     if (url.protocol !== "https:" || url.origin !== origin)

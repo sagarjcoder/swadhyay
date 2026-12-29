@@ -1,6 +1,6 @@
 import "server-only";
 
-// Only call the configured backend, never a URL supplied by the browser.
+// Both the /v1 proxy and server actions authenticate here, never in the browser.
 export async function apiRequest(path: string, options: RequestInit) {
   const base = new URL(process.env.API_BASE_URL || "http://127.0.0.1:8000");
   const target = new URL(path, base);
@@ -8,13 +8,17 @@ export async function apiRequest(path: string, options: RequestInit) {
     throw new Error("Invalid API path");
 
   const headers = new Headers(options.headers);
-  const id = process.env.CF_ACCESS_CLIENT_ID;
-  const secret = process.env.CF_ACCESS_CLIENT_SECRET;
-  if (process.env.VERCEL || id || secret) {
-    if (!id || !secret || base.protocol !== "https:")
-      throw new Error("Cloudflare Access requires HTTPS and both credentials");
-    headers.set("CF-Access-Client-Id", id);
-    headers.set("CF-Access-Client-Secret", secret);
+  headers.delete("Authorization");
+  const secret = process.env.API_SHARED_SECRET;
+  if (process.env.VERCEL || secret !== undefined) {
+    if (!secret || !/^[a-f0-9]{64}$/.test(secret) || base.protocol !== "https:")
+      throw new Error("The API requires HTTPS and a valid API_SHARED_SECRET");
+    headers.set("Authorization", `Bearer ${secret}`);
   }
-  return fetch(target, { ...options, headers, redirect: "error" });
+  return fetch(target, {
+    ...options,
+    headers,
+    cache: "no-store",
+    redirect: "error",
+  });
 }

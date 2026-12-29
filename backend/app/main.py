@@ -1,5 +1,7 @@
 import asyncio
 import os
+import re
+import secrets
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -9,6 +11,19 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import agentops, assessment, materials, reminders, routes, store
+
+
+def proxy_credential():
+    secret = os.getenv("API_SHARED_SECRET")
+    # The local Compose stack has no credential. Never silently disable it on the VPS.
+    if secret is None and os.getenv("SECURE_COOKIE") != "true":
+        return None
+    if not re.fullmatch(r"[0-9a-f]{64}", secret or ""):
+        raise RuntimeError("Set API_SHARED_SECRET to 64 lowercase hex characters")
+    return f"Bearer {secret}".encode("ascii")
+
+
+PROXY_CREDENTIAL = proxy_credential()
 
 
 @asynccontextmanager
@@ -75,6 +90,16 @@ app.include_router(routes.router)
 
 @app.middleware("http")
 async def private_data(request: Request, call_next):
+    if PROXY_CREDENTIAL is not None:
+        values = request.headers.getlist("authorization")
+        if len(values) != 1 or not secrets.compare_digest(
+            values[0].encode("latin-1"), PROXY_CREDENTIAL
+        ):
+            return JSONResponse(
+                {"detail": "API authorization required"},
+                status_code=401,
+                headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"},
+            )
     origin = request.headers.get("origin")
     if origin and origin not in os.getenv(
         "ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"

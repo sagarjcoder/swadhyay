@@ -10,8 +10,21 @@ case "${1:-}" in
     set -C
     sed -e "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 32)/" \
         -e "s/^APP_DB_PASSWORD=$/APP_DB_PASSWORD=$(openssl rand -hex 32)/" \
+        -e "s/^API_SHARED_SECRET=$/API_SHARED_SECRET=$(openssl rand -hex 32)/" \
         deploy/vps.env.example > .env.vps
     echo "Fill in .env.vps on this host, then run ./deploy/vps.sh check"
+    ;;
+  ensure-secret)
+    # Upgrade an existing deployment without sourcing or rewriting its credentials.
+    [[ -f .env.vps ]] || { echo "Run ./deploy/vps.sh init first" >&2; exit 1; }
+    chmod 600 .env.vps
+    if grep -Eq '^[[:space:]]*(export[[:space:]]+)?API_SHARED_SECRET[[:space:]]*=' .env.vps; then
+      echo "API_SHARED_SECRET already present. Left .env.vps unchanged."
+    else
+      secret=$(openssl rand -hex 32)
+      printf '\nAPI_SHARED_SECRET=%s\n' "$secret" >> .env.vps
+      echo "Added API_SHARED_SECRET to .env.vps. Copy its value to Vercel Production."
+    fi
     ;;
   check|up)
     "${compose[@]}" config --format json | python3 deploy/check.py
@@ -33,5 +46,5 @@ case "${1:-}" in
     mv "$file.partial" "$file"
     echo "Store an encrypted off-host copy of $file"
     ;;
-  *) echo "Usage: ./deploy/vps.sh {init|check|up|status|backup}" >&2; exit 2 ;;
+  *) echo "Usage: ./deploy/vps.sh {init|ensure-secret|check|up|status|backup}" >&2; exit 2 ;;
 esac

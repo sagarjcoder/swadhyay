@@ -32,6 +32,10 @@ def validate(config):
                     for origin in env["ALLOWED_ORIGINS"].split(",")),
                 "Use exact HTTPS frontend origins without spaces or trailing slashes")
     api = services["api"]["environment"]
+    secret = api.get("API_SHARED_SECRET", "")
+    require(re.fullmatch(r"[0-9a-f]{64}", secret) and
+            secret not in (admin, app, api["SARVAM_API_KEY"], services["tunnel"]["environment"]["TUNNEL_TOKEN"]),
+            "Use a separate API_SHARED_SECRET generated with openssl rand -hex 32")
     require(api["SMTP_HOST"] not in ("inbox", "localhost", "127.0.0.1") and
             api["SMTP_PORT"].isdigit() and 0 < int(api["SMTP_PORT"]) <= 65535 and
             int(api["SMTP_PORT"]) != 465 and "@" in api["SMTP_FROM"],

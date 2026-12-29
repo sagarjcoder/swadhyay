@@ -39,6 +39,7 @@ services:
     build: .
     environment:
       <<: *app-env
+      API_SHARED_SECRET: ${API_SHARED_SECRET:?Run ./deploy/vps.sh ensure-secret}
       SMTP_HOST: ${SMTP_HOST:?Set a STARTTLS mail relay}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_FROM: ${SMTP_FROM:?Set a verified sender}
@@ -48,7 +49,15 @@ services:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/v1/health', timeout=3)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import httpx, os;
+          httpx.get('http://127.0.0.1:8000/v1/health',
+          headers={'Authorization': 'Bearer ' + os.environ['API_SHARED_SECRET']},
+          trust_env=False, timeout=3).raise_for_status()
       interval: 5s
       timeout: 4s
       retries: 20
