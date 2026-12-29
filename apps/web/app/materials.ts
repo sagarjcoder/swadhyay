@@ -268,12 +268,8 @@ export function failure(t: Translator, error: string | null) {
       ),
     ],
     supervised_review: [
-      t(
-        "This file can’t be used in supervised study",
-        "यह फ़ाइल निगरानी वाली पढ़ाई में नहीं चल सकती",
-        "Yeh file supervised study mein nahi chal sakti",
-      ),
       unsuitable(t),
+      t("Choose another file", "दूसरी फ़ाइल चुनें", "Doosri file chunein"),
     ],
     invalid_file: [
       t(
@@ -330,9 +326,9 @@ export function failure(t: Translator, error: string | null) {
 
 const unsuitable = (t: Translator) =>
   t(
-    "I could not confirm that it suits your age group. Choose a different file with your parent or guardian.",
-    "यह आपकी उम्र के लिए ठीक है या नहीं, इसकी पुष्टि नहीं हो सकी। अभिभावक के साथ दूसरी फ़ाइल चुनें।",
-    "Yeh aapki age ke liye theek hai ya nahi, confirm nahi ho saka. Guardian ke saath doosri file chunein.",
+    "I couldn’t confirm this file is suitable for your age group.",
+    "मैं पुष्टि नहीं कर पाया कि यह फ़ाइल आपकी उम्र के लिए उपयुक्त है।",
+    "Main confirm nahi kar paaya ki yeh file aapki age ke liye theek hai.",
   );
 
 /** A failed upload, by HTTP status. Status 0 means that the server did not answer. */
@@ -393,7 +389,8 @@ export function startError(t: Translator, status: number, adult: boolean) {
       "बहुत सारे अनुरोध हो गए। एक मिनट रुककर फिर कोशिश करें।",
       "Bahut saare requests ho gaye. Ek minute rukkar phir try karein.",
     );
-  if (status === 422 && !adult) return unsuitable(t);
+  if (status === 422 && !adult)
+    return unsuitable(t) + " " + t("Choose another file", "दूसरी फ़ाइल चुनें", "Doosri file chunein");
   // 503 means that no lesson plan came out of these pages.
   if ([409, 422, 503].includes(status))
     return t(

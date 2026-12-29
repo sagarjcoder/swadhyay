@@ -15,22 +15,9 @@ services:
       timeout: 3s
       retries: 10
 
-  inbox:
-    image: axllent/mailpit:v1.27
-    ports:
-      - "127.0.0.1:${INBOX_PORT:-8025}:8025"
-    environment:
-      MP_MAX_MESSAGES: 100
-      MP_MAX_AGE: 1h
-
   api:
     build: .
     environment:
-      SMTP_HOST: ${SMTP_HOST:-inbox}
-      SMTP_PORT: ${SMTP_PORT:-1025}
-      SMTP_FROM: ${SMTP_FROM:-Swadhyay <study@swadhyay.test>}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       SARVAM_API_KEY: ${SARVAM_API_KEY:-}
       SECURE_COOKIE: ${SECURE_COOKIE:-false}
@@ -74,7 +61,6 @@ services:
   web:
     build: ./apps/web
     environment:
-      INBOX_PORT: ${INBOX_PORT:-8025}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       VOICE_PUBLIC_URL: ${VOICE_PUBLIC_URL:-}
       API_BASE_URL: http://api:8000

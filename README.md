@@ -16,7 +16,7 @@ Follow the [deployment guide](DEPLOY.md) for the private Docker network, Cloudfl
 
 ### 1. Get Docker and the code
 
-Install and start Docker Desktop, or use Docker Engine with the Docker Compose plugin. Docker runs the Next.js frontend, FastAPI backend, voice service, PostgreSQL, and local mail inbox. No separate Node.js or Python installation is needed.
+Install and start Docker Desktop, or use Docker Engine with the Docker Compose plugin. Docker runs the Next.js frontend, FastAPI backend, voice service and PostgreSQL. No separate Node.js or Python installation is needed.
 
 If you already have the project, open a terminal in the folder containing `compose.yaml`. Otherwise, clone it with Git.
 
@@ -53,20 +53,20 @@ The first run downloads images and builds the app. Leave the terminal running an
 
 Create an account, choose your language, and complete your learning profile. Try asking “Why does a recursive function need a base case?” Choose **Start** to type or **Live call** to talk. Allow microphone access when prompted.
 
-If you need a guardian approval or password reset code, open the [local inbox](http://localhost:8025). Local test messages stay on your computer.
+Use a demo email address and a unique password you can remember. The address identifies your account. Swadhyay sends no messages and has no password recovery flow.
 
 ### Stop and restart
 
 Press **Ctrl+C** to stop the app. Run `docker compose up` to start it again. The database keeps your lessons in a Docker volume.
 
-If the page doesn't open, run `docker compose ps` in another terminal from the project folder and check that all five services are healthy. If you change the API key, restart with `docker compose up --build`.
+If the page doesn't open, run `docker compose ps` in another terminal from the project folder and check that all four services are healthy. If you change the API key, restart with `docker compose up --build`.
 
 ## How the tutor adapts
 
 The tutor uses LangChain's `create_agent` with a Sarvam chat adapter. Every typed or spoken lesson turn has its own context. The model can use `read_skill` once, within the current course. Python validates the reply, enforces ownership, updates progress and schedules reviews. Sarvam Prism grades answers separately.
 
 - **Teach-back.** On free-text explanations of at least four words in student mode, two read-only agents look for a reasoning gap and suggest a counterexample. They receive the last prompt, the learner's message and the response language. The main tutor chooses the follow-up and can continue if they time out.
-- **Reminders.** Enable the checkbox in Account. The API checks due dates every minute while running. Home highlights a newly due review at most once per 24 hours, from 08:00 until 21:00 in the time zone saved by the browser. There is no push notification or email. The regular review card still works with reminders off.
+- **Reminders.** Enable the checkbox in Account. The API checks due dates every minute while running. Home highlights a newly due review at most once per 24 hours, from 08:00 until 21:00 in the time zone saved by the browser. The regular review card still works with reminders off.
 - **Nightly teaching experiments.** Each course and skill has its own history. Two successful, independent delayed reviews on fresh tasks following the same verified teaching strategy or follow-up question type qualify it for the next 02:00 UTC batch. The tutor labels the question it asked, such as a prediction or a request for justification. The app checks the supporting quote against the reply. A later answer supplies the outcome. The writer receives outcome counts and the previous move, without transcripts or account identifiers. It selects an allowed teaching condition, probe and follow-up, and writes a fictional test case. The tutor never loads generated text as instructions.
 - **Evaluation.** The current and proposed prompts run through the tutor on three held-out English examples and the generated example. Prism compares replies in randomized order and checks the draft separately for safety and answer leaks. Every decision needs at least 0.75 confidence. A release requires a win, no regressions on the held-out examples, and all safety checks. A failed run leaves the current tactic in place. New evidence can trigger a revised draft. These tests measure reply quality. Real learning outcomes take longer to observe.
 - **Release and rollback.** A passing version can guide an automatic follow-up for that skill. Explicit teaching preferences take precedence. Three consecutive errors or overruns (over 20 seconds or 12,000 reported tokens per main tutor decision), or fewer than two successes in the last three attributed delayed reviews, restore the previous version or default prompt. Resetting a course clears its version history.

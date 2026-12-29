@@ -40,11 +40,6 @@ services:
     environment:
       <<: *app-env
       API_SHARED_SECRET: ${API_SHARED_SECRET:?Run ./deploy/vps.sh ensure-secret}
-      SMTP_HOST: ${SMTP_HOST:?Set a STARTTLS mail relay}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_FROM: ${SMTP_FROM:?Set a verified sender}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy

@@ -1,6 +1,6 @@
 # Deploy Swadhyay on gosagar.com
 
-This setup uses a fresh Ubuntu VPS with [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/ubuntu/), Bash, OpenSSL and Python 3. It expects a domain on Cloudflare DNS, a Vercel project, a Sarvam key and a STARTTLS email relay for guardian and password reset codes. Use the three hostnames below. Keep the existing nameservers, root domain, website and mail records unchanged.
+This setup uses a fresh Ubuntu VPS with [Docker Engine and the Compose plugin](https://docs.docker.com/engine/install/ubuntu/), Bash, OpenSSL and Python 3. It expects a domain on Cloudflare DNS, a Vercel project and a Sarvam key. Use the three hostnames below. Keep the existing nameservers, root domain, website and mail records unchanged.
 
 The browser calls Next.js at /v1. Next.js sends `API_SHARED_SECRET` as a bearer credential over HTTPS. FastAPI checks it before handling any request, including health checks. Learner sessions and ownership checks still apply. The public Next.js proxy still needs rate limits. The browser connects directly to the voice hostname using a single-use ticket that expires after 30 seconds. Only cloudflared connects the two services to the public internet. PostgreSQL uses a separate internal network and persistent volume. No container publishes host ports.
 
@@ -15,9 +15,9 @@ The browser calls Next.js at /v1. Next.js sends `API_SHARED_SECRET` as a bearer 
 | swadhyay-api.gosagar.com | `^/v1/.*$` | `http://api:8000` |
 | swadhyay-voice.gosagar.com | `^/voice$` | `http://voice:8001` |
 
-The voice endpoint uses the app ticket and origin checks. Never send the shared secret to a browser or voice client. Enable WebSockets, bypass caching on these hosts and rate-limit voice handshakes. Rate-limit signup, login, email and expensive requests on the Vercel side, where the user's IP is available. Set a spending limit or alerts for Sarvam.
+The voice endpoint uses the app ticket and origin checks. Never send the shared secret to a browser or voice client. Enable WebSockets, bypass caching on these hosts and rate-limit voice handshakes. Rate-limit signup, login and expensive requests on the Vercel side, where the user's IP is available. Set a spending limit or alerts for Sarvam.
 
-Do not point public A or AAAA records at the VPS. Keep inbound app and database ports closed. Allow SSH only from a trusted source, verifying a second SSH session before changing firewall rules. Allow outbound DNS, HTTPS, SMTP and [tunnel traffic](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/). Review other DNS records and outgoing mail headers for IP leaks.
+Do not point public A or AAAA records at the VPS. Keep inbound app and database ports closed. Allow SSH only from a trusted source, verifying a second SSH session before changing firewall rules. Allow outbound DNS, HTTPS and [tunnel traffic](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/). Review other DNS records for IP leaks.
 
 ## 2. Start the VPS services
 
@@ -37,14 +37,14 @@ cd ~/swadhyay
 ./deploy/vps.sh init
 ```
 
-Open `nano .env.vps` privately. Copy the 64-character lowercase hexadecimal value of `API_SHARED_SECRET` into the same variable in Vercel Production. Preserve both database passwords. Set `SARVAM_API_KEY`, `TUNNEL_TOKEN`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` and the relay's login credentials. Use a verified sender and a STARTTLS port, typically 587. Enclose values containing dollar signs or spaces in single quotes. Never paste this file into chat or Git.
+Open `nano .env.vps` privately. Copy the 64-character lowercase hexadecimal value of `API_SHARED_SECRET` into the same variable in Vercel Production. Preserve both database passwords. Set `SARVAM_API_KEY` and `TUNNEL_TOKEN`. Enclose values containing dollar signs or spaces in single quotes. Never paste this file into chat or Git.
 
 ```sh
 ./deploy/vps.sh check && ./deploy/vps.sh up
 ./deploy/vps.sh status
 ```
 
-Use the VPS script on this server. The default compose.yaml runs the local development stack including Mailpit. Check that db, api and voice are healthy and the tunnel shows Connected in Cloudflare. If a service fails, inspect its logs privately, for example `docker compose --env-file .env.vps -f compose.vps.yaml logs --tail 50 api`. Avoid printing the full resolved Compose configuration because it contains secrets.
+Use the VPS script on this server. The default compose.yaml runs the local development stack. Check that db, api and voice are healthy and the tunnel shows Connected in Cloudflare. If a service fails, inspect its logs privately, for example `docker compose --env-file .env.vps -f compose.vps.yaml logs --tail 50 api`. Avoid printing the full resolved Compose configuration because it contains secrets.
 
 ## 3. Configure the frontend
 
@@ -74,7 +74,7 @@ curl -fsS https://swadhyay.gosagar.com/v1/health
 
 - Expect `401` on the direct request and `{"status":"ok"}` through Vercel. A direct 200 means the route is unprotected. Stop the tunnel immediately with `docker compose --env-file .env.vps -f compose.vps.yaml stop tunnel` and check the running image and configuration.
 - A 401 through Vercel usually means the secrets differ. Check tunnel routes and container health for a 502.
-- Use a test adult account. Check signup, login, logout, a lesson, a small upload, password reset delivery and deletion. Check the session cookie is Secure and HttpOnly. Try a microphone call and confirm the browser uses the WSS hostname. Test concurrent calls before inviting multiple judges.
+- Use a test adult account. Check signup, login, logout, a lesson, a small upload, a profile update and deletion. Check the session cookie is Secure and HttpOnly. Try a microphone call and confirm the browser uses the WSS hostname. Test concurrent calls before inviting multiple judges.
 - Verify public DNS and browser network requests show only the intended hostnames. Keep production secrets, server IP and real learner data out of screenshots.
 
 ## Updates and recovery

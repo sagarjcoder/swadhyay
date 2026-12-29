@@ -77,18 +77,6 @@ async function forward(req: NextRequest) {
   });
   const retry = response.headers.get("retry-after");
   if (retry) headers.set("retry-after", retry);
-  if (path === "/v1/codes" && response.ok) {
-    const json = await response.json();
-    return Response.json(
-      {
-        ok: true,
-        inbox: json.local_inbox
-          ? "http://127.0.0.1:" + (process.env.INBOX_PORT || "8025")
-          : "",
-      },
-      { headers },
-    );
-  }
   const cookie = response.headers
     .getSetCookie()
     .find((value) => value.startsWith("swadhyay_session="));

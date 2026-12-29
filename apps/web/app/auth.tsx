@@ -4,6 +4,8 @@ import {
   ArrowRight,
   Check,
   Download,
+  Eye,
+  EyeOff,
   LogOut,
   Trash2,
 } from "lucide-react";
@@ -13,15 +15,8 @@ import { LanguagePicker } from "./composer";
 import { Confirm, Frame, Oops } from "./frame";
 import { translator, type Translator } from "./labels";
 import { hasVoice, languageCodes, languages } from "./languages";
-import { PasswordField, Verify } from "./proof";
 import { MenuButton, Shell, useDrawer, type Nav } from "./sidebar";
 import { Spark } from "./spark";
-
-type Challenge = {
-  email: string;
-  recovery?: boolean;
-  complete: (proof: Record<string, string>) => Promise<void>;
-};
 
 function LevelCards({ t, level }: { t: Translator; level: string }) {
   const styles = {
@@ -47,22 +42,10 @@ function LevelCards({ t, level }: { t: Translator; level: string }) {
   );
 }
 
-function GuardianTick({ t, on = false }: { t: Translator; on?: boolean }) {
-  return (
-    <label className="tick">
-      <input name="guardian" required type="checkbox" defaultChecked={on} />
-      {t(
-        "I am the supervising parent or guardian.",
-        "मैं देखरेख करने वाला अभिभावक हूँ।",
-      )}
-    </label>
-  );
-}
-
 const STEPS = ["create", "about", "style"] as const;
 type Step = (typeof STEPS)[number] | "signin";
 
-/** Sign-up in three short steps, sign-in, and password reset. Sign-up sends one request at the end. */
+/** Sign-up sends one request after the final profile step. */
 export function Auth({
   language,
   returning,
@@ -74,12 +57,12 @@ export function Auth({
   done: () => void;
 }) {
   const [lang, setLang] = useState(language);
+  const [showPassword, setShowPassword] = useState(false);
   const [step, setStep] = useState<Step>(returning ? "signin" : "create");
   // Only the fields of the current step are on the page, so their values live here.
   const [form, setForm] = useState<Record<string, string>>({
     level: "regular",
   });
-  const [challenge, setChallenge] = useState<Challenge | null>(null);
   const [notice, setNotice] = useState(() => {
     const t = translator(language);
     const ended = t(
@@ -99,9 +82,9 @@ export function Auth({
   const t = translator(lang);
   const login = step === "signin";
   const at = STEPS.indexOf(step as (typeof STEPS)[number]);
-  const supervised = !!form.age && Number(form.age) < 18;
 
   function go(next: Step) {
+    setShowPassword(false);
     setStep(next);
     setError("");
     setNotice("");
@@ -135,30 +118,13 @@ export function Auth({
       goal: now.goal,
       language: lang,
       level: now.level,
-      supervised,
     };
     setBusy(true);
     setError("");
     try {
-      if (login) {
-        const result = await api<{ guardian?: boolean }>("login", credentials);
-        if (!result.guardian) {
-          done();
-          return;
-        }
-      } else if (!supervised) {
-        await api("signup", { ...credentials, profile: data });
-        done();
-        return;
-      }
-      setChallenge({
-        email: credentials.email,
-        complete: async (proof) => {
-          if (login) await api("login", { ...credentials, ...proof });
-          else await api("signup", { ...credentials, profile: data, ...proof });
-          done();
-        },
-      });
+      if (login) await api("login", credentials);
+      else await api("signup", { ...credentials, profile: data });
+      done();
     } catch (e) {
       const taken = e instanceof ApiError && e.status === 409;
       if (taken) setStep("create");
@@ -179,25 +145,6 @@ export function Auth({
       setBusy(false);
     }
   }
-  function forgot() {
-    setError("");
-    setNotice("");
-    setChallenge({
-      email: form.email ?? "",
-      recovery: true,
-      complete: async (proof) => {
-        await api("reset-password", proof);
-        setForm({ ...form, email: proof.email, password: "" });
-        setNotice(
-          t(
-            "Password updated. Sign in again.",
-            "पासवर्ड बदल गया। फिर साइन इन करें।",
-          ),
-        );
-        setChallenge(null);
-      },
-    });
-  }
   const credentialsFields = (
     <>
       <label className="field">
@@ -210,17 +157,33 @@ export function Auth({
           placeholder="you@example.com"
         />
       </label>
-      <PasswordField
-        t={t}
-        name="password"
-        label={t("Password", "पासवर्ड")}
-        autoComplete={login ? "current-password" : "new-password"}
-        placeholder={
-          login ? "" : t("At least 10 characters", "कम से कम 10 अक्षर")
-        }
-        value={form.password ?? ""}
-        change={(password) => setForm({ ...form, password })}
-      />
+      <div className="field">
+        <label htmlFor="password">{t("Password", "पासवर्ड")}</label>
+        <span className="reveal">
+          <input
+            {...bind("password")}
+            id="password"
+            type={showPassword ? "text" : "password"}
+            required
+            minLength={10}
+            maxLength={128}
+            autoComplete={login ? "current-password" : "new-password"}
+            placeholder={login ? "" : t("At least 10 characters", "कम से कम 10 अक्षर")}
+          />
+          <button
+            type="button"
+            className="icon"
+            onClick={() => setShowPassword(!showPassword)}
+            aria-label={
+              showPassword
+                ? t("Hide password", "पासवर्ड छिपाएँ", "Password chhipayein")
+                : t("Show password", "पासवर्ड दिखाएँ", "Password dikhayein")
+            }
+          >
+            {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
+          </button>
+        </span>
+      </div>
     </>
   );
   const body: Record<Step, ReactNode> = {
@@ -234,9 +197,6 @@ export function Auth({
       <>
         <h2>{t("Welcome back", "फिर स्वागत है")}</h2>
         {credentialsFields}
-        <button type="button" className="text brand" onClick={forgot}>
-          {t("Forgot password?", "पासवर्ड भूल गए?")}
-        </button>
       </>
     ),
     about: (
@@ -273,7 +233,6 @@ export function Auth({
         <small className="hint">
           {t("Only your age range is saved.", "केवल आयु वर्ग सहेजा जाता है।")}
         </small>
-        {supervised && <GuardianTick t={t} />}
         <label className="field">
           {t("What do you do?", "आप क्या करते हैं?")}
           <input
@@ -323,7 +282,7 @@ export function Auth({
   return (
     <Frame lang={lang}>
       <main className="auth">
-        <section className={"hero" + (at > 0 || challenge ? " short" : "")}>
+        <section className={"hero" + (at > 0 ? " short" : "")}>
           <Spark
             levels={login ? [5, 3, 3, 3] : [5, at > 0 ? 3 : 0, at > 1 ? 3 : 0, 0]}
           />
@@ -339,68 +298,56 @@ export function Auth({
         </section>
         <section className="sheet">
           <div>
-            {challenge ? (
-              <Verify
-                email={challenge.email}
-                recovery={challenge.recovery}
-                t={t}
-                submit={challenge.complete}
-                cancel={() => setChallenge(null)}
-              />
-            ) : (
-              <>
-                <div className="sheet-top">
-                  {at > 0 ? (
-                    <button
-                      className="text"
-                      disabled={busy}
-                      onClick={() => go(STEPS[at - 1])}
-                    >
-                      <ArrowLeft size={18} />
-                      {t("Back", "पीछे")}
-                    </button>
-                  ) : (
-                    <LanguagePicker full value={lang} change={setLang} />
-                  )}
-                  {!login && (
-                    <span className="soft small">
-                      {t("Step ", "चरण ") + (at + 1) + " / " + STEPS.length}
-                    </span>
-                  )}
-                </div>
-                {notice && (
-                  <p className="tick" role="status">
-                    <Check size={20} />
-                    {notice}
-                  </p>
-                )}
-                <form onSubmit={send} key={step}>
-                  {body[step]}
-                  {error && <Oops>{error}</Oops>}
-                  <button className="btn wide" disabled={busy}>
-                    {busy
-                      ? "…"
-                      : login
-                        ? t("Sign in", "साइन इन")
-                        : step === "style" && !supervised
-                          ? t("Start learning", "सीखना शुरू करें")
-                          : t("Continue", "आगे बढ़ें")}
-                    <ArrowRight size={18} />
-                  </button>
-                </form>
-                {at < 1 && (
-                  <p className="swap">
-                    {login
-                      ? t("New here?", "नए हैं?")
-                      : t("Already have an account?", "पहले से खाता है?")}{" "}
-                    <button onClick={() => go(login ? "create" : "signin")}>
-                      {login
-                        ? t("Sign up", "खाता बनाएँ")
-                        : t("Sign in", "साइन इन")}
-                    </button>
-                  </p>
-                )}
-              </>
+            <div className="sheet-top">
+              {at > 0 ? (
+                <button
+                  className="text"
+                  disabled={busy}
+                  onClick={() => go(STEPS[at - 1])}
+                >
+                  <ArrowLeft size={18} />
+                  {t("Back", "पीछे")}
+                </button>
+              ) : (
+                <LanguagePicker full value={lang} change={setLang} />
+              )}
+              {!login && (
+                <span className="soft small">
+                  {t("Step ", "चरण ") + (at + 1) + " / " + STEPS.length}
+                </span>
+              )}
+            </div>
+            {notice && (
+              <p className="tick" role="status">
+                <Check size={20} />
+                {notice}
+              </p>
+            )}
+            <form onSubmit={send} key={step}>
+              {body[step]}
+              {error && <Oops>{error}</Oops>}
+              <button className="btn wide" disabled={busy}>
+                {busy
+                  ? "…"
+                  : login
+                    ? t("Sign in", "साइन इन")
+                    : step === "style"
+                      ? t("Start learning", "सीखना शुरू करें")
+                      : t("Continue", "आगे बढ़ें")}
+                <ArrowRight size={18} />
+              </button>
+            </form>
+            {at < 1 && (
+              <p className="swap">
+                {login
+                  ? t("New here?", "नए हैं?")
+                  : t("Already have an account?", "पहले से खाता है?")}{" "}
+                <button onClick={() => go(login ? "create" : "signin")}>
+                  {login
+                    ? t("Sign up", "खाता बनाएँ")
+                    : t("Sign in", "साइन इन")}
+                </button>
+              </p>
             )}
           </div>
         </section>
@@ -450,17 +397,7 @@ function AccountForm({
   const [kept, setKept] = useState(false);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
-  const [challenge, setChallenge] = useState<Challenge | null>(null);
-  const supervised = age ? Number(age) < 18 : profile.band !== "18+";
 
-  async function save(data: Record<string, unknown>) {
-    await api("me", data, "PATCH");
-    await saved();
-    setAge("");
-    setChallenge(null);
-    setKept(true);
-    window.setTimeout(() => setKept(false), 2500);
-  }
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const raw = Object.fromEntries(new FormData(event.currentTarget));
@@ -474,26 +411,15 @@ function AccountForm({
       goal: raw.goal,
       language: lang,
       level: raw.level,
-      supervised: !!raw.guardian,
     };
-    const band = !age
-      ? profile.band
-      : Number(age) < 13
-        ? "under 13"
-        : Number(age) < 18
-          ? "13–17"
-          : "18+";
     setError("");
-    if (band !== profile.band) {
-      setChallenge({
-        email: profile.email,
-        complete: (proof) => save({ ...data, ...proof }),
-      });
-      return;
-    }
     setBusy(true);
     try {
-      await save(data);
+      await api("me", data, "PATCH");
+      await saved();
+      setAge("");
+      setKept(true);
+      window.setTimeout(() => setKept(false), 2500);
     } catch {
       setError(
         t(
@@ -513,15 +439,7 @@ function AccountForm({
       </header>
       <div className="page">
         <div className="col account">
-          {challenge && (
-            <Verify
-              email={challenge.email}
-              t={t}
-              submit={challenge.complete}
-              cancel={() => setChallenge(null)}
-            />
-          )}
-          <div hidden={!!challenge}>
+          <div>
             <h1>{t("Learning profile", "सीखने की प्रोफ़ाइल")}</h1>
             <p className="soft cut">{profile.email}</p>
             <form onSubmit={send}>
@@ -554,7 +472,6 @@ function AccountForm({
                   "केवल आयु वर्ग सहेजा जाता है।",
                 )}
               </small>
-              {supervised && <GuardianTick t={t} on={profile.supervised} />}
               <label className="field">
                 {t("What do you do?", "आप क्या करते हैं?")}
                 <input

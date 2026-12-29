@@ -15,11 +15,6 @@ CREATE TABLE IF NOT EXISTS learners (
     email text NOT NULL UNIQUE, password_hash text NOT NULL,
     profile jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
-ALTER TABLE learners ADD COLUMN IF NOT EXISTS guardian_digest text;
-CREATE TABLE IF NOT EXISTS mailbox_checks (
-    bucket text PRIMARY KEY,proof text NOT NULL, attempts int NOT NULL DEFAULT 0,
-    expires timestamptz NOT NULL DEFAULT now()+interval '10 minutes'
-);
 CREATE TABLE IF NOT EXISTS login_sessions (
     token text PRIMARY KEY, owner uuid NOT NULL REFERENCES learners ON DELETE CASCADE,
     expires timestamptz NOT NULL DEFAULT now() + interval '30 days'
@@ -127,7 +122,7 @@ def limit(bucket, maximum, seconds=60):
 def load_user(token):
     with db() as c:
         row = c.execute(
-            """SELECT l.id,l.email,l.profile,l.guardian_digest,s.token FROM login_sessions s
+            """SELECT l.id,l.email,l.profile - 'supervised' AS profile,s.token FROM login_sessions s
             JOIN learners l ON s.owner=l.id WHERE token=%s AND expires>now()""",
             (digest(token),),
         ).fetchone()

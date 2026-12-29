@@ -13,7 +13,6 @@ export type Profile = {
   level: string;
   language: Lang;
   band: string;
-  supervised: boolean;
 };
 export type ReviewMetrics = {
   due: number;

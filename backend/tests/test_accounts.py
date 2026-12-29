@@ -5,7 +5,7 @@ import secrets
 from unittest import TestCase, skipUnless
 from uuid import uuid4
 from unittest.mock import patch
-from app import mail, store, providers, voice
+from app import store, providers, voice
 
 from app.main import app
 from fastapi.testclient import TestClient
@@ -17,15 +17,6 @@ class AccountTest(TestCase):
         offline = patch.object(providers, "client", None)
         offline.start()
         self.addCleanup(offline.stop)
-
-    def code(self, client, email, purpose, guardian=None):
-        with patch.object(mail, "deliver") as sent:
-            res = client.post(
-                "/v1/codes",
-                json=dict(email=email, purpose=purpose, guardian_email=guardian),
-            )
-            self.assertEqual(res.status_code, 200)
-            return sent.call_args.args[2]
 
     def test_ownership_retry_and_deletion(self):
         clients = []
@@ -96,136 +87,48 @@ class AccountTest(TestCase):
                 self.assertEqual(client.get("/v1/me").status_code, 401)
                 client.close()
 
-    def test_supervision_recovery_and_revocation(self):
+    def test_signup_login_and_age_changes(self):
         client = TestClient(app, headers={"x-swadhyay": "1"})
-        address = secrets.token_hex(10) + "@example.com"
-        guardian = "guardian" + address
-        original = secrets.token_urlsafe(18)
-        new = secrets.token_urlsafe(18)
-        profile = dict(
-            name="Sam",
-            age=10,
-            language="hi",
-            goal="Science",
-            background="School",
-            supervised=True,
-            interests="Books",
+        credentials = dict(
+            email=secrets.token_hex(10) + "@example.com",
+            password=secrets.token_urlsafe(18),
         )
-        data = dict(email=address, password=original, profile=profile)
-        self.assertEqual(client.post("/v1/signup", json=data).status_code, 422)
-        self.assertEqual(
-            client.post(
-                "/v1/codes",
-                json=dict(email=address, purpose="guardian", guardian_email=address),
-            ).status_code,
-            422,
-        )
-        pin = self.code(client, address, "guardian", guardian)
-        data.update(
-            guardian_email=guardian,
-            guardian_code=str((int(pin) + 1) % 10**8).zfill(8),
-        )
-        self.assertEqual(client.post("/v1/signup", json=data).status_code, 400)
-        data.update(guardian_code=pin)
-        self.assertEqual(client.post("/v1/signup", json=data).status_code, 200)
+        profile = dict(name="Sam", language="hi", goal="Science", background="School")
+        data = dict(**credentials, profile={**profile, "age": 10})
         try:
-            self.assertEqual(client.post("/v1/signup", json=data).status_code, 400)
-            self.assertNotIn(guardian, client.get("/v1/export").text)
+            self.assertEqual(client.post("/v1/signup", json=data).status_code, 200)
+            self.assertEqual(client.post("/v1/signup", json=data).status_code, 409)
             self.assertEqual(
-                client.patch("/v1/me", json={**profile, "age": 24}).status_code, 403
-            )
-            self.assertEqual(
-                client.get(
-                    "/v1/me", headers={"origin": "https://other.example.org"}
-                ).status_code,
+                client.get("/v1/me", headers={"origin": "https://other.example.org"}).status_code,
                 403,
             )
+            self.assertEqual(client.post("/v1/logout").status_code, 200)
+            self.assertEqual(client.get("/v1/me").status_code, 401)
+            wrong = {**credentials, "password": secrets.token_urlsafe(18)}
+            self.assertEqual(client.post("/v1/login", json=wrong).status_code, 401)
+            self.assertEqual(client.post("/v1/login", json=credentials).json(), {"ok": True})
+            stored = client.get("/v1/me").json()["profile"]
+            self.assertEqual(stored["band"], "under 13")
+            self.assertNotIn("age", stored)
+            self.assertNotIn("supervised", stored)
             lesson = client.post(
                 "/v1/courses", json={"topic": "Newton’s third law"}
             ).json()
             self.assertEqual(lesson["case"], 1)
-            self.assertEqual(client.patch("/v1/me", json=profile).status_code, 200)
-            reset = dict(
-                email=address, password=new, code=self.code(client, address, "reset")
-            )
-            self.assertEqual(
-                client.post("/v1/reset-password", json=reset).status_code, 200
-            )
-            self.assertEqual(client.get("/v1/me").status_code, 401)
-            self.assertEqual(
-                client.post("/v1/reset-password", json=reset).status_code, 400
-            )
-            self.assertEqual(
-                client.post(
-                    "/v1/login", json=dict(email=address, password=original)
-                ).status_code,
-                401,
-            )
-            self.assertEqual(
-                client.post(
-                    "/v1/login", json=dict(email=address, password=new)
-                ).status_code,
-                200,
-            )
+            for age, band in [(15, "13–17"), (24, "18+"), (None, "18+"), (10, "under 13")]:
+                response = client.patch("/v1/me", json={**profile, "age": age})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(client.get("/v1/me").json()["profile"]["band"], band)
         finally:
             with store.db() as c:
-                c.execute("DELETE FROM learners WHERE email=%s", (address,))
+                c.execute("DELETE FROM learners WHERE email=%s", (credentials["email"],))
             client.close()
 
-    def test_direct_access_and_reset_lockout(self):
+    def test_removed_account_endpoints(self):
         client = TestClient(app, headers={"x-swadhyay": "1"})
-        email = secrets.token_hex(10) + "@example.com"
-        credentials = dict(email=email, password=secrets.token_urlsafe(16))
-        profile = dict(
-            name="R", age=26, language="en", goal="Learn", background="Teacher"
-        )
-        try:
-            with patch.object(mail, "deliver") as sent:
-                created = client.post(
-                    "/v1/signup", json=dict(**credentials, profile=profile)
-                )
-                self.assertEqual(created.status_code, 200)
-                self.assertEqual(client.get("/v1/me").status_code, 200)
-                self.assertEqual(
-                    client.post(
-                        "/v1/signup", json=dict(**credentials, profile=profile)
-                    ).status_code,
-                    409,
-                )
-                self.assertEqual(
-                    client.post(
-                        "/v1/codes", json=dict(email=email, purpose="verify")
-                    ).status_code,
-                    422,
-                )
-                client.post("/v1/logout")
-                self.assertEqual(
-                    client.post("/v1/login", json=credentials).json(), {"ok": True}
-                )
-                self.assertEqual(client.get("/v1/me").status_code, 200)
-                sent.assert_not_called()
-
-            def reset(pin):
-                return client.post(
-                    "/v1/reset-password", json=dict(**credentials, code=pin)
-                )
-
-            pin = self.code(client, email, "reset")
-            wrong = str((int(pin) + 1) % 10**8).zfill(8)
-            for _ in range(5):
-                self.assertEqual(reset(wrong).status_code, 400)
-            self.assertEqual(reset(pin).status_code, 400)
-            pin = self.code(client, email, "reset")
-            with store.db() as c:
-                c.execute(
-                    "UPDATE mailbox_checks SET expires=now() WHERE bucket=%s",
-                    (mail.bucket(email, "reset"),),
-                )
-            self.assertEqual(reset(pin).status_code, 400)
-        finally:
-            with store.db() as c:
-                c.execute("DELETE FROM learners WHERE email=%s", (email,))
-            client.close()
+        self.addCleanup(client.close)
+        for endpoint in ("/v1/codes", "/v1/reset-password"):
+            self.assertEqual(client.post(endpoint, json={}).status_code, 404)
 
     def test_reply_style_owned_persistent_reversible_and_not_scored(self):
         clients = []

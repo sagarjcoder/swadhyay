@@ -15,7 +15,6 @@ from . import (
     agentops,
     curriculum,
     harness,
-    mail,
     materials,
     providers,
     reminders,
@@ -31,18 +30,12 @@ dummy = passwords.hash(secrets.token_hex(16))
 COOKIE = "swadhyay_session"
 
 
-class Credentials(mail.Proof):
+class Credentials(BaseModel):
     email: EmailStr
     password: str = Field(min_length=10, max_length=128)
 
 
-class PasswordReset(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=10, max_length=128)
-    code: str = Field(pattern=r"^[0-9]{8}$")
-
-
-class Profile(mail.Proof):
+class Profile(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=50)
     age: int | None = Field(None, ge=1, le=120)
@@ -51,7 +44,6 @@ class Profile(mail.Proof):
     language: Language
     level: Literal["starter", "regular", "advanced"] = "regular"
     interests: str = Field(default="", max_length=120)
-    supervised: bool = False
     review_reminders: bool = Field(False, strict=True)
     time_zone: str = Field("UTC", max_length=80)
 
@@ -73,12 +65,7 @@ class Profile(mail.Proof):
             if age is None
             else ("under 13" if age < 13 else "13–17" if age < 18 else "18+")
         )
-        if band != "18+" and not self.supervised:
-            raise HTTPException(422, "A parent or guardian must supervise this account")
-        return dict(
-            **self.model_dump(exclude={"age", "guardian_email", "guardian_code"}),
-            band=band,
-        )
+        return {**self.model_dump(exclude={"age"}), "band": band}
 
 
 class Signup(Credentials):
@@ -99,10 +86,7 @@ class Password(BaseModel):
 
 
 def current(request: Request):
-    user = store.load_user(request.cookies.get(COOKIE, ""))
-    if user["profile"]["band"] != "18+" and not user["guardian_digest"]:
-        raise HTTPException(401, "Guardian approval required")
-    return user
+    return store.load_user(request.cookies.get(COOKIE, ""))
 
 
 User = Annotated[dict, Depends(current)]
@@ -127,64 +111,16 @@ def check_password(encoded, password):
         raise HTTPException(401, "Incorrect email or password") from None
 
 
-class Challenge(BaseModel):
-    email: EmailStr
-    purpose: Literal["reset", "guardian"]
-    guardian_email: EmailStr | None = None
-
-
-@router.post("/codes")
-def codes(request: Challenge):
-    email = request.email.lower()
-    store.limit("mail/global", 50)
-    if request.purpose == "guardian":
-        if not request.guardian_email or request.guardian_email.lower() == email:
-            raise HTTPException(422, "A separate guardian email is required")
-        mail.issue(email, "guardian", request.guardian_email)
-    else:
-        store.limit("request-reset:" + email, 5, 600)
-        with db() as c:
-            found = c.execute(
-                "SELECT 1 FROM learners WHERE email=%s",
-                (email,),
-            ).fetchone()
-        if found:
-            mail.issue(email, "reset")
-    return {"ok": True, "local_inbox": mail.local_inbox()}
-
-
-@router.post("/reset-password")
-def reset_password(data: PasswordReset):
-    email = data.email.lower()
-    mail.consume(email, "reset", data.code)
-    with db() as c:
-        row = c.execute(
-            """UPDATE learners SET password_hash=%s WHERE email=%s
-               RETURNING id""",
-            (passwords.hash(data.password), email),
-        ).fetchone()
-        if not row:
-            raise HTTPException(400, "Invalid or expired code")
-        c.execute("DELETE FROM login_sessions WHERE owner=%s", (row["id"],))
-    return {"ok": True}
-
-
 @router.post("/signup")
 def signup(data: Signup, response: Response):
     store.limit("signup", 20)
     profile = data.profile.safe()
-    guardian = mail.approval(data.email, data) if profile["band"] != "18+" else None
     try:
         with db() as c:
             row = c.execute(
-                """INSERT INTO learners(email,password_hash,profile,guardian_digest)
-                VALUES (%s,%s,%s,%s) RETURNING id""",
-                (
-                    data.email.lower(),
-                    passwords.hash(data.password),
-                    Jsonb(profile),
-                    guardian,
-                ),
+                """INSERT INTO learners(email,password_hash,profile)
+                VALUES (%s,%s,%s) RETURNING id""",
+                (data.email.lower(), passwords.hash(data.password), Jsonb(profile)),
             ).fetchone()
             token = store.login(c, row["id"])
     except psycopg.errors.UniqueViolation:
@@ -197,20 +133,11 @@ def login(data: Credentials, response: Response):
     store.limit("login:" + data.email.lower(), 10, 300)
     with db() as c:
         row = c.execute(
-            "SELECT * FROM learners WHERE email=%s", (data.email.lower(),)
+            "SELECT id,password_hash FROM learners WHERE email=%s", (data.email.lower(),)
         ).fetchone()
         check_password(row["password_hash"] if row else dummy, data.password)
         if not row:
             raise HTTPException(401)
-        needs_guardian = row["profile"]["band"] != "18+" and not row["guardian_digest"]
-        if needs_guardian:
-            if not data.guardian_code:
-                return {"guardian": True}
-            guardian = mail.approval(data.email, data)
-            c.execute(
-                "UPDATE learners SET guardian_digest=%s WHERE id=%s",
-                (guardian, row["id"]),
-            )
         token = store.login(c, row["id"])
     return session_response(response, token)
 
@@ -256,20 +183,10 @@ def settings(data: Profile, user: User):
     for key in ("review_reminders", "time_zone"):
         if key not in data.model_fields_set and key in user["profile"]:
             profile[key] = user["profile"][key]
-    guardian = user["guardian_digest"]
-    if profile["band"] != user["profile"]["band"]:
-        if guardian and (
-            not data.guardian_email
-            or store.digest(data.guardian_email.lower()) != guardian
-        ):
-            raise HTTPException(403, "Original guardian approval required")
-        guardian = mail.approval(user["email"], data)
-        if profile["band"] == "18+":
-            guardian = None
     with db() as c:
         c.execute(
-            "UPDATE learners SET profile=%s::jsonb || jsonb_build_object('reply_style',coalesce(profile->'reply_style','{}'::jsonb),'learning_preferences',coalesce(profile->'learning_preferences','[]'::jsonb)),guardian_digest=%s WHERE id=%s",
-            (Jsonb(profile), guardian, user["id"]),
+            "UPDATE learners SET profile=%s::jsonb || jsonb_build_object('reply_style',coalesce(profile->'reply_style','{}'::jsonb),'learning_preferences',coalesce(profile->'learning_preferences','[]'::jsonb)) WHERE id=%s",
+            (Jsonb(profile), user["id"]),
         )
         c.execute(
             """UPDATE courses SET revision=revision+1,
@@ -309,10 +226,6 @@ def remove(data: Password, user: User, response: Response):
             "SELECT password_hash FROM learners WHERE id=%s", (user["id"],)
         ).fetchone()
         check_password(saved["password_hash"], data.password)
-        c.execute(
-            "DELETE FROM mailbox_checks WHERE bucket=%s",
-            (mail.bucket(user["email"], "reset"),),
-        )
         c.execute("DELETE FROM learners WHERE id=%s", (user["id"],))
     response.delete_cookie(COOKIE)
     return {"ok": True}
@@ -405,7 +318,7 @@ async def create(data: Topic, user: User):
         profile["band"], plan
     ):
         raise HTTPException(
-            422, "Unable to confirm this lesson is suitable for supervised study"
+            422, "Unable to confirm this lesson is suitable for this age group"
         )
     state = harness.fresh(
         plan,

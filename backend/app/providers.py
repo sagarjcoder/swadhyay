@@ -204,7 +204,7 @@ async def chat_json(messages):
 
 
 async def suitable_for_learner(band, material):
-    """Second check on generated material for supervised study. Failure keeps it hidden."""
+    """Second check on generated material for younger learners. Failure keeps it hidden."""
     if band == "18+":
         return True
     if not client:

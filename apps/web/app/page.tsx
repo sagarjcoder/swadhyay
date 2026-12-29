@@ -260,7 +260,7 @@ export default function Page() {
       )
         setError(
           t(
-            "We couldn’t check this lesson for supervised study. Try a different topic or the built-in physics lesson.",
+            "We couldn’t verify this lesson for your age group. Try another topic or the built-in physics lesson.",
             "इस पाठ की उपयुक्तता जाँच नहीं पाए। दूसरा विषय या न्यूटन का पाठ चुनें।",
           ),
         );

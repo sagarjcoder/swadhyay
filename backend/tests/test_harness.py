@@ -261,7 +261,7 @@ class HarnessTest(IsolatedAsyncioTestCase):
         self.assertEqual(context["interests"], "Architecture")
         self.assertNotIn("name", context)
         self.assertNotIn("email", context)
-        self.assertNotIn("guardian_digest", context)
+        self.assertNotIn("password_hash", context)
 
     async def test_age_check_and_provider_outage(self):
         from types import SimpleNamespace
