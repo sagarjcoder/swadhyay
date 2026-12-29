@@ -4,6 +4,12 @@ Swadhyay (स्वाध्याय) means *self-study*. It’s an AI tutor th
 
 Built by **Team Invokers** for the **Sarvam Year End Hackathon**.
 
+## Why teach the tutor?
+
+An explanation can make perfect sense while you’re reading it. Close the book and try explaining it to a friend. Where do you pause? That’s often the part worth practising.
+
+We built Swadhyay to give you someone to practise with. When you teach the tutor, you have to recall the idea and put the steps together in your own words. The tutor can then pick out a step you took for granted and ask a question that tests it.
+
 ## Demo account
 
 | Email | Password |
@@ -20,7 +26,11 @@ Say you tell Swadhyay that a wider boat gets a bigger push from the water. It as
 
 > Put a coin in the boat. It sits a little lower, but its width stays the same. Where does the extra upward push come from?
 
-You can talk it through, ask for a hint or reveal the answer. The **learning map** shows which ideas you explained on your own and where you needed help. When a review is due, you can apply the same idea to a new problem.
+The coin shows why width alone can’t explain what keeps the boat afloat. As the boat sits lower, it pushes more water aside. The extra water it displaces weighs as much as the coin.
+
+You can ask for a hint or see the full explanation. The **learning map** shows which steps you worked out on your own and where you needed help.
+
+Later, Swadhyay might ask why a cargo ship sits higher in the water after unloading. That’s a chance to see whether you can recall the idea and apply it to a new problem.
 
 ![Desktop lesson with a sample conversation about buoyancy. The learning map shows progress on weight, water displacement, buoyant force and average density.](assets/learning-map.png)
 
