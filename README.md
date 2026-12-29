@@ -4,7 +4,15 @@ Swadhyay (स्वाध्याय) means *self-study*. It’s an AI tutor th
 
 Built by **Team Invokers** for the **Sarvam Year End Hackathon**.
 
-![Swadhyay on mobile. In a Hindi lesson, a learner explains why a paper boat floats and the tutor asks what changes when someone adds a coin.](assets/swadhyay.png)
+## Demo account
+
+| Email | Password |
+| --- | --- |
+| `test@test.com` | `1234123412` |
+
+This account is shared. Please use sample questions and keep personal information and private documents out of it.
+
+ In a Hindi lesson, a learner explains why a paper boat floats and the tutor asks what changes when someone adds a coin.](assets/swadhyay.png)
 
 ## What a lesson looks like
 
