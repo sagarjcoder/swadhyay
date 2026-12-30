@@ -61,6 +61,8 @@ Deploy the **updated** source to Vercel with project root `apps/web`, framework 
 
 Keep the credentials server-side. Mark the shared secret sensitive and remove any old Cloudflare service credentials from Vercel. If a deployment ran before the new settings were saved, redeploy it. Do not use a NEXT_PUBLIC prefix for them. If the final Vercel address changes, update both environments and run the VPS up command again.
 
+The web proxy also accepts same-origin requests from `https://swadhyay-woad.vercel.app`. Signup and login on that alias need no extra configuration. For microphone calls from the alias, include both addresses in the VPS `ALLOWED_ORIGINS` (`https://swadhyay.gosagar.com,https://swadhyay-woad.vercel.app`) and run `./deploy/vps.sh up`. Voice connects directly to the VPS.
+
 The default Vercel build limits uploads to 4 MiB. Local builds keep 10 MiB. To restore 10 MiB on Vercel, first enable [larger request bodies](https://vercel.com/docs/functions/limitations) on an eligible project, including the required memory setting, then set VERCEL_SUPPORT_LARGE_REQUEST_BODY=1 and redeploy.
 
 ## 4. Verify before sharing

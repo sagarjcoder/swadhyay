@@ -4,6 +4,8 @@ import { uploadBytes, uploadMiB } from "../../upload-limit";
 
 export const maxDuration = 120;
 
+const productionAlias = "swadhyay-woad.vercel.app";
+
 async function forward(req: NextRequest) {
   const method = req.method;
   const path = req.nextUrl.pathname;
@@ -11,7 +13,11 @@ async function forward(req: NextRequest) {
   const allowed = (
     process.env.ALLOWED_ORIGINS || "http://localhost:3000,http://127.0.0.1:3000"
   ).split(",");
-  if (origin && !allowed.includes(origin))
+  // Allow the production alias only when the browser calls its own /v1 route.
+  const sameAlias =
+    req.headers.get("host") === productionAlias &&
+    origin === `https://${productionAlias}`;
+  if (origin && !sameAlias && !allowed.includes(origin))
     return new Response(null, { status: 403 });
   if (!/^\/v1\/[a-z0-9/-]+$/.test(path))
     return new Response(null, { status: 404 });

@@ -38,4 +38,4 @@ with store.db() as db: db.execute(store.SCHEMA)'
 python -m unittest discover -s tests
 ```
 
-From `apps/web/`, run `npm run typecheck && npm run test:progress`. For an optional billable Sarvam check with synthetic inputs and no database writes, run `docker compose exec -T api python -m tests.live_agentops --live` from the project root. A rejected draft is a valid outcome.
+From `apps/web/`, run `npm run typecheck && npm test` with Node 24. For an optional billable Sarvam check with synthetic inputs and no database writes, run `docker compose exec -T api python -m tests.live_agentops --live` from the project root. A rejected draft is a valid outcome.
