@@ -1,6 +1,6 @@
 # Swadhyay
 
-Swadhyay (स्वाध्याय) means *self-study*. It’s an AI tutor that lets you switch roles. You can ask for an explanation or teach the tutor yourself, by voice or text.
+Swadhyay (स्वाध्याय) means *self-study*. It’s an AI tutor that teaches mainly by asking questions. Each question invites you to reason through a problem, predict what will happen next, or explain why in your own words.
 
 Built by **Team Invokers** for the **Sarvam Year End Hackathon**.
 
